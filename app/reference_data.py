@@ -42,6 +42,14 @@ def registration_pattern(rules: dict[str, Any] | None = None) -> re.Pattern[str]
     return re.compile(rules["registration_number"]["regex"])
 
 
+def load_faq_paraphrases(path: Path | None = None) -> dict[str, list[str]]:
+    """Extra wordings per FAQ id (our extension, data/faq/faq_paraphrases.json). Optional file."""
+    path = path or config.FAQ_PARAPHRASES_FILE
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text(encoding="utf-8"))["paraphrases"]
+
+
 def load_faq(path: Path | None = None) -> list[dict[str, Any]]:
     """Return the FAQ entries. Raises ValueError if any of the 15 starter FAQs is missing."""
     data = json.loads((path or config.FAQ_FILE).read_text(encoding="utf-8"))

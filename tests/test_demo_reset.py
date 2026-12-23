@@ -3,14 +3,14 @@ import csv
 
 import pytest
 
-from app import audit, config, db, demo_reset, leads, outreach, providers
+from app import audit, config, conversation, db, demo_reset, leads, outreach, providers
 from conftest import login
 
 
 def _run_a_flow():
     leads.import_leads()
     outreach.run_outreach()
-    outreach.handle_inbound("LEAD-LI-001", "STOP")
+    conversation.handle_inbound("LEAD-LI-001", "STOP")
     providers.vector_store().add_client_memory("MOCK-EMP-004", "m1", "private note GSE-LLC-PRJ-4471")
 
 
@@ -26,7 +26,7 @@ def test_reset_clears_demo_data_and_reseeds(seeded):
     store = providers.vector_store()
     assert store.faq_count() == 15
     assert store.search_client_memory("MOCK-EMP-004", "private note") == []
-    assert result["client_memory_collections_dropped"] == 1
+    assert result["client_memory_collections_dropped"] == 17     # 17 contacted clients (emails are in memory)
 
     # the flow can be run again from scratch
     assert leads.import_leads()["imported"] == 19

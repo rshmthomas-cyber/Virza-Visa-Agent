@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app import audit, cases, db, leads, optouts, outreach, providers
+from app import audit, cases, conversation, db, leads, optouts, outreach, providers
 from app.llm import LLMError
 
 
@@ -131,15 +131,16 @@ def test_third_follow_up_due_is_not_sent(imported):
 def test_a_reply_stops_follow_ups(imported):
     outreach.start_outreach("LEAD-LI-001")
     outreach.run_follow_ups(now=_later(3))
-    assert outreach.handle_inbound("LEAD-LI-001", "Thanks, tell me more about timelines.")["state"] == "conversation"
+    assert conversation.handle_inbound("LEAD-LI-001", "Thanks, tell me more about timelines.")["state"] == "conversation"
     outreach.run_follow_ups(now=_later(30))
-    assert len(_mails_to("hr@example.com")) == 2
+    keys = [m["idempotency_key"] for m in _mails_to("hr@example.com")]
+    assert keys == ["LEAD-LI-001:outreach:0", "LEAD-LI-001:follow_up:1", "LEAD-LI-001:reply:1"]   # no follow-up 2
 
 
 def test_reply_cancels_a_follow_up_already_in_the_outbox(imported):
     outreach.start_outreach("LEAD-LI-001")
     outreach.queue_email(leads.get("LEAD-LI-001"), "follow_up", 1)        # queued, not yet delivered
-    outreach.handle_inbound("LEAD-LI-001", "Yes, interested.")
+    conversation.handle_inbound("LEAD-LI-001", "Yes, interested.")
     assert outreach.deliver_pending()["sent"] == 0
     assert db.q1("SELECT status FROM outbox WHERE idempotency_key='LEAD-LI-001:follow_up:1'")["status"] == "blocked"
 
@@ -161,8 +162,8 @@ def test_GATE_opt_out_stops_all_outreach(imported):
     """Gate: an opt-out reply stops ALL outreach to that address, whatever happens next."""
     outreach.start_outreach("LEAD-LI-001")
     outreach.queue_email(leads.get("LEAD-LI-001"), "follow_up", 1)       # already queued before the opt-out
-    result = outreach.handle_inbound("LEAD-LI-001", "STOP")
-    assert result == {"case_id": "CASE-LI-001", "opt_out": True, "state": "outreach_stopped"}
+    result = conversation.handle_inbound("LEAD-LI-001", "STOP")
+    assert (result["opt_out"], result["state"], result["reply_sent"]) == (True, "outreach_stopped", False)
 
     outreach.deliver_pending()
     outreach.run_follow_ups(now=_later(3))

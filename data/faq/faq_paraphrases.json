@@ -1,0 +1,20 @@
+{
+  "_note": "Extra wordings for the BVS starter FAQ (our extension; the 15 originals in starter_faq.json are unchanged). Each phrasing is indexed in the vector DB as its own entry pointing to the original FAQ id, so a differently worded question still finds the right answer. Answers always come from starter_faq.json.",
+  "paraphrases": {
+    "FAQ-01": ["What services do you offer?", "What exactly does your company do?", "Can I apply for a visa for myself?", "Do you help individual workers?"],
+    "FAQ-02": ["Which destinations do you cover?", "Do you handle visas for the UAE?", "Can you process visas for Saudi Arabia, Qatar or Oman?", "What countries can you send workers to?"],
+    "FAQ-03": ["Which job roles are eligible?", "What professions can you handle?", "Can you process visas for nurses or engineers?", "Is this occupation on your approved list?"],
+    "FAQ-04": ["What paperwork do you need?", "What documents should each worker send?", "Do you need passports and offer letters?"],
+    "FAQ-05": ["How long will the visa process take?", "What is the turnaround time?", "How many weeks does processing take?", "When will the visas be ready?"],
+    "FAQ-06": ["Will the visas definitely be approved?", "Do you promise approval?", "Is approval certain if we use you?", "What is your approval guarantee?"],
+    "FAQ-07": ["What are your fees?", "What is your price?", "Can you send me a quote?", "How much do you charge per worker?"],
+    "FAQ-08": ["Is this a bot?", "Am I talking to a human?", "Are you a real person?", "Is this email automated?"],
+    "FAQ-09": ["How can I unsubscribe from your emails?", "How do I opt out of these messages?"],
+    "FAQ-10": ["How do you keep our information safe?", "Is our data secure with you?", "Who can see our documents?"],
+    "FAQ-11": ["One of our workers has an expired passport, what now?", "What happens if a passport expires soon?"],
+    "FAQ-12": ["A worker was refused a visa before, can you still help?", "Does a previous visa rejection matter?"],
+    "FAQ-13": ["How many workers can you process at once?", "Is there a maximum batch size?", "How much notice do you need before the start date?"],
+    "FAQ-14": ["Can we move the call to another time?", "Can I change the meeting time?"],
+    "FAQ-15": ["Who decides whether the visa is approved?", "Who approves the application in the end?"]
+  }
+}

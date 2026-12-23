@@ -69,3 +69,9 @@ tr.dim td { color: var(--muted); }
 details summary { cursor: pointer; }
 td button { margin: 2px 0; padding: 4px 8px; font-size: 12px; }
 .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+
+/* Employer simulator thread */
+.msg { margin: 0 0 12px; padding-left: 10px; border-left: 3px solid var(--line); }
+.msg.inbound { border-left-color: var(--amber-800); }
+.msg.outbound { border-left-color: var(--indigo-600); }
+.result-box { background: var(--zebra); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0 0 12px; }

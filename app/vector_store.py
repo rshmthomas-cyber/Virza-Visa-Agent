@@ -59,23 +59,38 @@ class ChromaStore:
                                                      metadata={"hnsw:space": "cosine"})
 
     # ------------------------------------------------------------ Shared FAQ (no client data)
-    def add_faq(self, items: list[dict[str, Any]]) -> int:
-        """Upsert FAQ entries (safe to run on every start)."""
-        col = self._collection(FAQ_COLLECTION)
-        col.upsert(ids=[i["id"] for i in items],
-                   documents=[f"Q: {i['question']}\nA: {i['answer']}" for i in items],
-                   metadatas=[{"question": i["question"], "answer": i["answer"], "origin": i["origin"]}
-                              for i in items])
-        return col.count()
+    def add_faq(self, items: list[dict[str, Any]], paraphrases: dict[str, list[str]] | None = None) -> int:
+        """Upsert FAQ entries (safe to run on every start). Each question, and each extra wording of
+        it, is its own vector entry (id FAQ-07, FAQ-07#p1, ...) pointing at the same answer.
+        Only the question text is embedded: user questions are compared with questions."""
+        ids, docs, metas = [], [], []
+        for item in items:
+            wordings = [item["question"]] + list((paraphrases or {}).get(item["id"], []))
+            for n, wording in enumerate(wordings):
+                ids.append(item["id"] if n == 0 else f"{item['id']}#p{n}")
+                docs.append(wording)
+                metas.append({"faq_id": item["id"], "question": item["question"], "answer": item["answer"],
+                              "origin": item["origin"] if n == 0 else item["origin"] + "_paraphrase"})
+        self._collection(FAQ_COLLECTION).upsert(ids=ids, documents=docs, metadatas=metas)
+        return self.faq_count()
 
     def search_faq(self, query: str, k: int = 3) -> list[dict[str, Any]]:
+        """Best FAQ answers for the query, one per FAQ id, nearest first."""
         col = self._collection(FAQ_COLLECTION)
-        res = col.query(query_texts=[query], n_results=min(k, max(col.count(), 1)))
-        return [{"id": i, "question": m["question"], "answer": m["answer"], "distance": d}
-                for i, m, d in zip(res["ids"][0], res["metadatas"][0], res["distances"][0])]
+        res = col.query(query_texts=[query], n_results=min(k * 4, max(col.count(), 1)))
+        out, seen = [], set()
+        for m, d, matched in zip(res["metadatas"][0], res["distances"][0], res["documents"][0]):
+            if m["faq_id"] in seen:
+                continue
+            seen.add(m["faq_id"])
+            out.append({"id": m["faq_id"], "question": m["question"], "answer": m["answer"],
+                        "matched_wording": matched, "distance": d})
+        return out[:k]
 
     def faq_count(self) -> int:
-        return self._collection(FAQ_COLLECTION).count()
+        """Number of distinct FAQ entries (paraphrases are not counted)."""
+        metas = self._collection(FAQ_COLLECTION).get(include=["metadatas"])["metadatas"]
+        return len({m["faq_id"] for m in metas})
 
     def drop_all_client_memory(self) -> int:
         """Delete every client_* collection (demo reset only; reads nothing). Returns how many."""

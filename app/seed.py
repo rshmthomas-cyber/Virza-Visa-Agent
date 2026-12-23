@@ -73,7 +73,7 @@ def seed_workers(today: date | None = None) -> int:
 
 def seed_faq() -> int:
     """Upsert the FAQ into the shared collection. Returns the collection size."""
-    return providers.vector_store().add_faq(reference_data.load_faq())
+    return providers.vector_store().add_faq(reference_data.load_faq(), reference_data.load_faq_paraphrases())
 
 
 def seed_all() -> dict[str, int]:

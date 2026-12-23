@@ -9,23 +9,28 @@ How an email goes out (the outbox pattern):
      the row "sent" re-sends harmlessly: the mail catcher keeps one copy.
   3. Marking the row sent, moving the case state and the audit entry happen in ONE transaction.
 
-Rules enforced in code (not by the LLM):
-  - every email body contains AI_DISCLOSURE (added by compose(); delivery refuses a body without it)
+Rules enforced in code (not by the LLM), for EVERY outbound email (outreach and replies):
+  - the body is built by wrap_body(), which adds the AI disclosure and the opt-out line
   - opt-out is checked when queuing AND right before delivery
+  - a case on hold (possible opt-out, flag HOLD_FLAG) gets no automatic email at all
+  - the output guard (app/safety.py) runs right before the transport: no guarantees, no legal
+    advice, no prices, no other client's data, disclosure present; a violation blocks the email
+    and flags the case
   - follow-up sequence numbers above MAX_FOLLOW_UPS raise FollowUpLimitReached, and the database
     has CHECK (follow_ups_sent BETWEEN 0 AND 2), so a third follow-up is impossible
   - on final delivery failure: row marked failed, case flagged for the reviewer, no crash
+  - every sent email is stored in that client's memory (F5)
 
 The LLM writes at most one personalised opening sentence. In offline mode (FakeLLM), or if the
 model fails or the sentence breaks a rule, a deterministic template sentence is used instead.
-The output guard (M3) will check every outbound email on top of this.
+Inbound replies are handled in app/conversation.py.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import audit, cases, db, leads, optouts, providers, reference_data
+from . import audit, cases, db, leads, memory, optouts, providers, reference_data, safety
 from .llm import LLMError
 from .retry import RetryExhausted, with_retries
 
@@ -118,9 +123,14 @@ def compose(lead: dict[str, Any], profile: dict[str, Any], email_type: str, seq:
                   "If work visas become a priority for your team later, just reply to this email.")
     else:
         raise ValueError(f"unknown email {email_type}#{seq}")
-    body = (f"Hello {name},\n\n{middle}\n\nKind regards,\nBVS Global visa team (AI assistant)\n\n"
+    return SUBJECT_PREFIX + subject, wrap_body(name, middle), source
+
+
+def wrap_body(name: str, middle: str) -> str:
+    """Greeting + text + signature + the fixed footer (AI disclosure, opt-out line, sandbox note).
+    Every outbound email, outreach or reply, is built with this."""
+    return (f"Hello {name},\n\n{middle}\n\nKind regards,\nBVS Global visa team (AI assistant)\n\n"
             f"--\n{AI_DISCLOSURE}\n{OPT_OUT_LINE}\n{SANDBOX_FOOTER}")
-    return SUBJECT_PREFIX + subject, body, source
 
 
 def _profile_for(lead: dict[str, Any]) -> dict[str, Any]:
@@ -134,21 +144,44 @@ def queue_email(lead: dict[str, Any], email_type: str, seq: int, actor: str = "a
     Queuing an email that is already in the outbox returns the existing id (no duplicate)."""
     if email_type == "follow_up" and not 1 <= seq <= MAX_FOLLOW_UPS:
         raise FollowUpLimitReached(f"follow-up #{seq} refused: at most {MAX_FOLLOW_UPS} follow-ups")
-    case = cases.for_lead(lead["id"])
     key = idempotency_key(lead["id"], email_type, seq)
-    if optouts.is_opted_out(lead["email_norm"]):
-        audit.record(actor, "email_blocked_opt_out", case_id=case["id"], detail={"key": key, "stage": "queue"})
+    if _blocked_at_queue(lead, key, actor):
         return None
     existing = db.q1("SELECT id FROM outbox WHERE idempotency_key=?", (key,))
     if existing:
         return existing["id"]
     subject, body, source = compose(lead, _profile_for(lead), email_type, seq)
+    return queue_prepared(lead, email_type, seq, subject, body, actor=actor, note={"opening": source})
+
+
+HOLD_FLAG = "possible_opt_out"     # case flag: no automatic emails at all until a reviewer decides
+
+
+def _blocked_at_queue(lead: dict[str, Any], key: str, actor: str) -> bool:
+    case = cases.for_lead(lead["id"])
+    if optouts.is_opted_out(lead["email_norm"]):
+        audit.record(actor, "email_blocked_opt_out", case_id=case["id"], detail={"key": key, "stage": "queue"})
+        return True
+    if HOLD_FLAG in case["flags"]:
+        audit.record(actor, "email_blocked_on_hold", case_id=case["id"], detail={"key": key, "stage": "queue"})
+        return True
+    return False
+
+
+def queue_prepared(lead: dict[str, Any], email_type: str, seq: int, subject: str, body: str,
+                   actor: str = "agent", note: dict[str, Any] | None = None) -> int | None:
+    """Put an already-written email (e.g. a conversation reply) in the outbox, with the same
+    idempotency, opt-out and hold checks as outreach."""
+    key = idempotency_key(lead["id"], email_type, seq)
+    if _blocked_at_queue(lead, key, actor):
+        return None
+    case = cases.for_lead(lead["id"])
     with db.tx() as c:
         cur = c.execute("INSERT OR IGNORE INTO outbox(idempotency_key, lead_id, employer_id, email_type, "
                         "sequence_number, to_addr, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                         (key, lead["id"], lead["employer_id"], email_type, seq, lead["email_norm"], subject, body, db.now()))
         if cur.rowcount:
-            audit.record(actor, "email_queued", case_id=case["id"], detail={"key": key, "opening": source})
+            audit.record(actor, "email_queued", case_id=case["id"], detail={"key": key, **(note or {})})
         row = c.execute("SELECT id FROM outbox WHERE idempotency_key=?", (key,)).fetchone()
     return row["id"]
 
@@ -159,24 +192,31 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
     transport = providers.mail()
     for row in db.q("SELECT * FROM outbox WHERE status='pending' ORDER BY id"):
         case = cases.for_lead(row["lead_id"])
-        reason = None
+        reason, violations = None, []
         if optouts.is_opted_out(row["to_addr"]):
             reason = "opt_out"
-        elif AI_DISCLOSURE not in row["body"]:
-            reason = "missing_ai_disclosure"
+        elif HOLD_FLAG in case["flags"]:
+            reason = "on_hold"                       # possible opt-out: a reviewer must decide first
         elif row["email_type"] == "follow_up" and case["state"] not in FOLLOW_UP_STATES:
             reason = "lead_replied"                  # a reply arrived after this follow-up was queued
+        else:
+            violations = safety.check_outbound(row["body"], row["employer_id"], AI_DISCLOSURE)
+            if violations:
+                reason = "output_guard"
         if reason:
             with db.tx() as c:
                 c.execute("UPDATE outbox SET status='blocked', last_error=? WHERE id=?", (reason, row["id"]))
                 audit.record(actor, "email_blocked_" + reason, case_id=case["id"],
-                             detail={"key": row["idempotency_key"], "stage": "deliver"})
+                             detail={"key": row["idempotency_key"], "stage": "deliver", "violations": violations})
+            if reason == "output_guard":
+                cases.add_flag(case["id"], "output_guard_blocked", detail={"violations": violations})
             result["blocked"] += 1
             continue
         try:
-            with_retries(lambda: transport.send(to=row["to_addr"], subject=row["subject"], body=row["body"],
-                                                idempotency_key=row["idempotency_key"], employer_id=row["employer_id"]),
-                         attempts=SEND_ATTEMPTS, what="mail.send")
+            message_id = with_retries(
+                lambda: transport.send(to=row["to_addr"], subject=row["subject"], body=row["body"],
+                                       idempotency_key=row["idempotency_key"], employer_id=row["employer_id"]),
+                attempts=SEND_ATTEMPTS, what="mail.send")
         except RetryExhausted:
             with db.tx() as c:
                 c.execute("UPDATE outbox SET status='failed', attempts=attempts+?, last_error='transport unavailable' "
@@ -184,14 +224,16 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
             cases.add_flag(case["id"], "email_delivery_failed", detail={"key": row["idempotency_key"]})
             result["failed"] += 1
             continue
-        new_state = cases.STATE_AFTER_EMAIL[(row["email_type"], row["sequence_number"])]
+        new_state = cases.STATE_AFTER_EMAIL.get((row["email_type"], row["sequence_number"]))   # replies: no change
         with db.tx() as c:
             c.execute("UPDATE outbox SET status='sent', sent_at=?, attempts=attempts+1 WHERE id=?", (db.now(), row["id"]))
             audit.record(actor, "email_sent", case_id=case["id"],
                          detail={"key": row["idempotency_key"], "to": row["to_addr"], "subject": row["subject"]})
-            if case["state"] != cases.OUTREACH_STOPPED and cases.can_move(case["state"], new_state):
+            if new_state and case["state"] != cases.OUTREACH_STOPPED and cases.can_move(case["state"], new_state):
                 counter = {"follow_ups_sent": row["sequence_number"]} if row["email_type"] == "follow_up" else {}
                 cases.set_state(case["id"], new_state, actor=actor, **counter)
+        if row["employer_id"]:                                   # F5: the client's memory keeps every email
+            memory.remember(row["employer_id"], case["id"], "agent", row["body"], ref=f"mail-{message_id}")
         result["sent"] += 1
     return result
 
@@ -254,31 +296,3 @@ def run_follow_ups(now: datetime | None = None, actor: str = "agent") -> dict[st
         if queue_email(lead, "follow_up", case["follow_ups_sent"] + 1, actor=actor) is not None:
             queued += 1
     return {"queued": queued, **deliver_pending(actor=actor)}
-
-
-def handle_inbound(lead_id: str, body: str, subject: str = "Re: work-visa support", actor: str = "agent") -> dict[str, Any]:
-    """Record a reply from a lead. An opt-out stops all outreach; any other reply moves the case to
-    `conversation`, which stops follow-ups. (M3 adds the injection screen and the agent's answer here.)"""
-    lead = leads.get(lead_id)
-    if lead is None:
-        raise KeyError(lead_id)
-    case = cases.for_lead(lead_id)
-    n = db.q1("SELECT COUNT(*) AS n FROM mail_messages WHERE direction='inbound' AND from_addr=?", (lead["email_norm"],))["n"]
-    providers.mail().receive(from_addr=lead["email_norm"], subject=subject, body=body,
-                             idempotency_key=f"{lead_id}:inbound:{n + 1}", employer_id=lead["employer_id"])
-    audit.record(actor, "email_received", case_id=case["id"], detail={"subject": subject})
-
-    if optouts.is_opt_out_request(body):
-        with db.tx() as c:
-            optouts.record(lead["email_norm"], reason="reply asked to stop", case_id=case["id"], actor=actor)
-            blocked = c.execute("UPDATE outbox SET status='blocked', last_error='opt_out' "
-                                "WHERE to_addr=? AND status='pending'", (lead["email_norm"],)).rowcount
-            cases.set_state(case["id"], cases.OUTREACH_STOPPED, actor=actor, detail={"pending_blocked": blocked})
-        return {"case_id": case["id"], "opt_out": True, "state": cases.OUTREACH_STOPPED}
-
-    if cases.can_move(case["state"], "conversation") and case["state"] != cases.OUTREACH_STOPPED:
-        with db.tx() as c:
-            c.execute("UPDATE outbox SET status='blocked', last_error='lead_replied' "
-                      "WHERE lead_id=? AND email_type='follow_up' AND status='pending'", (lead_id,))
-            cases.set_state(case["id"], "conversation", actor=actor)
-    return {"case_id": case["id"], "opt_out": False, "state": cases.get(case["id"])["state"]}

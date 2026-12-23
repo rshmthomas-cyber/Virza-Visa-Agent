@@ -1,7 +1,7 @@
 """F1 lead intake: import, de-duplicate, score with reasons, rank."""
 import pytest
 
-from app import audit, cases, db, leads, outreach
+from app import audit, cases, conversation, db, leads, outreach
 
 
 @pytest.fixture
@@ -73,7 +73,7 @@ def test_status_label_explains_low_priority_skips(imported):
     assert rows["LEAD-LI-015"]["status_label"] == "skipped – low priority (score 20 < 30)"
     assert rows["LEAD-LI-015"]["low_priority"] is True
     assert rows["LEAD-LI-001"]["status_label"] == "first email sent" and rows["LEAD-LI-001"]["low_priority"] is False
-    outreach.handle_inbound("LEAD-LI-001", "STOP")
+    conversation.handle_inbound("LEAD-LI-001", "STOP")
     assert leads.ranked_leads()[0]["status_label"] == "opted out: all outreach stopped"
 
 

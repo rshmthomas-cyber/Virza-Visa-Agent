@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audit, auth, config, db, demo_reset, leads, outreach, providers
+from . import audit, auth, config, conversation, db, demo_reset, leads, outreach, providers, simulator
 
 log = logging.getLogger("visa_agent")
 
@@ -185,7 +185,32 @@ def api_inbound(lead_id: str, body: InboundBody, user: dict = Depends(auth.requi
     """Record a reply from the lead (used by the Leads page now and the employer simulator in M3)."""
     if leads.get(lead_id) is None:
         raise HTTPException(status_code=404, detail="No such lead")
-    return outreach.handle_inbound(lead_id, body.body, subject=body.subject, actor=user["id"])
+    return conversation.handle_inbound(lead_id, body.body, subject=body.subject, actor=user["id"])
+
+
+# ---------------------------------------------------------------- Employer simulator (sandbox test tool)
+class SimulatorBody(BaseModel):
+    action: str = "script"       # script | opt_out | injection | guarantee | custom
+    text: str | None = None
+
+
+@app.get("/api/simulator/{lead_id}")
+def api_simulator_view(lead_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    try:
+        return simulator.describe(lead_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such lead") from None
+
+
+@app.post("/api/simulator/{lead_id}/reply")
+def api_simulator_reply(lead_id: str, body: SimulatorBody,
+                        user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    try:
+        return simulator.reply(lead_id, action=body.action, text=body.text, actor=f"simulator:{user['id']}")
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such lead") from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
 
 
 # ---------------------------------------------------------------- Admin: reset demo data

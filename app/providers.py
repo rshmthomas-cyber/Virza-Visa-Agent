@@ -75,6 +75,8 @@ def vector_store() -> VectorStore:
 
 def set_provider(key: str, instance: Any) -> None:
     """Inject an implementation directly (tests use this, e.g. a FakeLLM with scripted replies)."""
+    if key not in REGISTRY and key != "LLM_PROVIDER":
+        raise KeyError(f"Unknown provider key '{key}'; use one of {sorted([*REGISTRY, 'LLM_PROVIDER'])}")
     _cache[key] = instance
 
 

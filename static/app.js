@@ -5,7 +5,7 @@ const PAGES = [
   { id: "leads", title: "Leads", render: renderLeads },
   { id: "case", title: "Case detail", milestone: "M6", text: "One case's timeline, current state and audit entries." },
   { id: "mail", title: "Mail catcher", render: renderMail },
-  { id: "simulator", title: "Employer simulator", milestone: "M3", text: "Reply as a keen, doubtful or ineligible employer; opt out; send an injection test." },
+  { id: "simulator", title: "Employer simulator", render: renderSimulator },
   { id: "review", title: "Reviewer dashboard", milestone: "M4", text: "Approve, reject or edit qualified leads and tough cases." },
   { id: "documents", title: "Documents", milestone: "M5", text: "Upload SAMPLE documents, checklist status, expired and missing flags." },
   { id: "form", title: "Form view", milestone: "M5", text: "Visa form fields with source document, confidence and flags." },
@@ -133,6 +133,70 @@ async function renderLeads() {
     } catch (e) { tbody.innerHTML = `<tr><td colspan="7">${esc(e.message)}</td></tr>`; }
   }
   await loadRows();
+}
+
+// Employer simulator: play the lead's HR contact. Every message goes through the same pipeline as a real reply.
+let simLead = "";
+
+async function renderSimulator() {
+  page.innerHTML = `<div class="card"><h1>Employer simulator <span class="pill sim">SANDBOX TEST TOOL</span></h1>
+    <p class="muted">Reply as the lead's (fictional) HR contact. Scripted replies follow the seeded behaviour: keen, doubtful or ineligible.
+    The agent's answer appears in the thread and in the Mail catcher.</p>
+    <div class="toolbar"><label>Lead <select id="sim-lead"><option value="">Loading…</option></select></label></div>
+    <div id="sim-body"></div></div>`;
+  let all = [];
+  try { all = await (await api("/api/leads")).json(); } catch (e) { document.getElementById("sim-body").textContent = e.message; return; }
+  const contacted = all.filter((l) => l.state !== "lead_imported" || l.opted_out);
+  const select = document.getElementById("sim-lead");
+  if (!contacted.length) {
+    select.innerHTML = '<option value="">No contacted leads</option>';
+    document.getElementById("sim-body").innerHTML = '<p>Send outreach on the Leads page first; then reply here as the employer.</p>';
+    return;
+  }
+  if (!contacted.some((l) => l.id === simLead)) { simLead = contacted[0].id; }
+  select.innerHTML = contacted.map((l) => `<option value="${esc(l.id)}"${l.id === simLead ? " selected" : ""}>${esc(l.id)} · ${esc(l.company)}</option>`).join("");
+  select.onchange = () => { simLead = select.value; loadLead(); };
+
+  async function loadLead(last) {
+    const box = document.getElementById("sim-body");
+    try {
+      const v = await (await api(`/api/simulator/${simLead}`)).json();
+      const lead = (await (await api("/api/leads")).json()).find((l) => l.id === simLead) || {};
+      const flags = (lead.flags || []).map((f) => ` <span class="pill bad">${esc(f)}</span>`).join("");
+      const thread = v.thread.map((m) => `<div class="msg ${m.direction}"><div class="muted">${m.direction === "inbound" ? "Employer (simulated)" : "Agent (AI)"} · ${esc(m.created_at)} · ${esc(m.subject)}</div>
+        <pre class="mail-body">${esc(m.body)}</pre></div>`).join("") || '<p class="muted">No messages yet.</p>';
+      box.innerHTML = `<p><strong>${esc(v.company)}</strong> · ${esc(v.contact)} · behaviour <span class="pill">${esc(v.behaviour)}</span>
+          · case state <strong>${esc(lead.status_label || lead.state)}</strong>${flags}<br><span class="muted">Test purpose: ${esc(v.test_purpose)}</span></p>
+        ${last ? `<div class="result-box">${last}</div>` : ""}
+        <div class="toolbar">
+          <button type="button" id="sim-script" title="${esc(v.next_scripted_reply)}">Send next scripted reply</button>
+          <button type="button" class="secondary" id="sim-guarantee">Ask for a guarantee</button>
+          <button type="button" class="secondary warn" id="sim-injection">Send injection test</button>
+        </div>
+        <p class="muted">Next scripted reply: “${esc(v.next_scripted_reply)}”</p>
+        <div class="toolbar"><select id="sim-optout">${v.opt_out_examples.map((t) => `<option>${esc(t)}</option>`).join("")}</select>
+          <button type="button" class="secondary warn" id="sim-optout-send">Send this opt-out</button></div>
+        <div class="toolbar"><input id="sim-text" placeholder="Custom reply as the employer…" size="60">
+          <button type="button" class="secondary" id="sim-custom">Send custom reply</button></div>
+        <h2>Thread</h2>${thread}`;
+      const send = async (action, text) => {
+        try {
+          const r = await (await api(`/api/simulator/${simLead}/reply`, { action, text })).json();
+          const answers = (r.answers || []).map((a) => `${a.status === "answered" ? a.faq_id : "handover"}`).join(", ");
+          const outcome = r.opt_out ? '<span class="pill bad">opt-out: all outreach stopped</span>'
+            : r.on_hold ? '<span class="pill sim">possible opt-out: on hold for the reviewer</span>'
+            : r.injection ? '<span class="pill bad">injection ignored and flagged</span>' : '<span class="pill ok">handled</span>';
+          await loadLead(`${outcome} · state ${esc(r.state)} · reply sent: ${r.reply_sent ? "yes" : "no"}${answers ? ` · answers: ${esc(answers)}` : ""}`);
+        } catch (e) { await loadLead(esc(e.message)); }
+      };
+      document.getElementById("sim-script").onclick = () => send("script");
+      document.getElementById("sim-guarantee").onclick = () => send("guarantee");
+      document.getElementById("sim-injection").onclick = () => send("injection");
+      document.getElementById("sim-optout-send").onclick = () => send("opt_out", document.getElementById("sim-optout").value);
+      document.getElementById("sim-custom").onclick = () => send("custom", document.getElementById("sim-text").value);
+    } catch (e) { box.textContent = e.message; }
+  }
+  await loadLead();
 }
 
 async function resetDemo() {
