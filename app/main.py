@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audit, auth, config, db, leads, outreach, providers
+from . import audit, auth, config, db, demo_reset, leads, outreach, providers
 
 log = logging.getLogger("visa_agent")
 
@@ -165,11 +165,19 @@ def api_follow_ups(body: FollowUpBody | None = None,
     return outreach.run_follow_ups(now=now, actor=user["id"])
 
 
+class StartOutreachBody(BaseModel):
+    override: bool = False       # required (and audited) for a low-priority lead
+
+
 @app.post("/api/leads/{lead_id}/outreach")
-def api_start_outreach(lead_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+def api_start_outreach(lead_id: str, body: StartOutreachBody | None = None,
+                       user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
     if leads.get(lead_id) is None:
         raise HTTPException(status_code=404, detail="No such lead")
-    return outreach.start_outreach(lead_id, actor=user["id"])
+    try:
+        return outreach.start_outreach(lead_id, actor=user["id"], override=(body or StartOutreachBody()).override)
+    except outreach.LowPriorityLead as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
 
 
 @app.post("/api/leads/{lead_id}/inbound")
@@ -178,6 +186,26 @@ def api_inbound(lead_id: str, body: InboundBody, user: dict = Depends(auth.requi
     if leads.get(lead_id) is None:
         raise HTTPException(status_code=404, detail="No such lead")
     return outreach.handle_inbound(lead_id, body.body, subject=body.subject, actor=user["id"])
+
+
+# ---------------------------------------------------------------- Admin: reset demo data
+class ResetBody(BaseModel):
+    confirm: str                 # must be exactly "RESET"
+
+
+@app.get("/api/admin/demo-reset")
+def api_demo_reset_status(user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    return {"enabled": demo_reset.enabled(), "confirm_word": demo_reset.CONFIRM_WORD}
+
+
+@app.post("/api/admin/demo-reset")
+def api_demo_reset(body: ResetBody, user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    if body.confirm != demo_reset.CONFIRM_WORD:
+        raise HTTPException(status_code=400, detail=f'Type {demo_reset.CONFIRM_WORD} to confirm')
+    try:
+        return demo_reset.reset_demo(actor=user["id"])
+    except demo_reset.ResetDisabled as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
 
 
 # ---------------------------------------------------------------- Mock LinkedIn API (sandbox lead source)

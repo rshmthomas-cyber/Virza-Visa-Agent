@@ -27,6 +27,7 @@ LEAD_WEIGHTS = {
     "hiring_signal": 10,             # there is any public hiring signal at all
     "recent_signal": 15,             # posted in the last 14 days (8 points up to 30 days)
 }
+OUTREACH_MIN_SCORE = 30   # leads below this are "low priority": not emailed unless a reviewer overrides
 HR_TITLE = re.compile(r"\b(hr|human resources|talent|recruit\w*|people)\b", re.I)
 
 
@@ -151,7 +152,20 @@ def ranked_leads() -> list[dict[str, Any]]:
         r["score_reasons"] = db.loads(r["score_reasons"], [])
         r["flags"] = db.loads(r["flags"], [])
         r["opted_out"] = bool(r["opted_out"])
+        r["low_priority"] = r["score"] < OUTREACH_MIN_SCORE
+        r["status_label"] = status_label(r)
     return rows
+
+
+def status_label(row: dict[str, Any], min_score: int = OUTREACH_MIN_SCORE) -> str:
+    """Plain-English status for the Leads page."""
+    if row["opted_out"]:
+        return "opted out: all outreach stopped"
+    if row["state"] == "lead_imported" and row["score"] < min_score:
+        return f"skipped – low priority (score {row['score']} < {min_score})"
+    return {"lead_imported": "imported, not contacted yet", "outreach_sent": "first email sent",
+            "follow_up_1": "follow-up 1 sent", "follow_up_2": "follow-up 2 sent (no more follow-ups)",
+            "conversation": "replied: in conversation", "outreach_stopped": "outreach stopped"}.get(row["state"], row["state"])
 
 
 def get(lead_id: str) -> dict[str, Any] | None:

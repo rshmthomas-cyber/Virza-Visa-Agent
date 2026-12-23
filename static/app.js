@@ -25,7 +25,11 @@ async function api(path, body) {
   const res = await fetch(path, options);
   if (res.status === 401) { location.href = "/login"; throw new Error("not logged in"); }
   if (res.status === 403) { throw new Error("Your role cannot open this page."); }
-  if (!res.ok) { throw new Error(`Request failed (${res.status})`); }
+  if (!res.ok) {
+    let detail = "";
+    try { detail = (await res.json()).detail; } catch (e) { /* not JSON */ }
+    throw new Error(typeof detail === "string" && detail ? detail : `Request failed (${res.status})`);
+  }
   return res;
 }
 
@@ -100,21 +104,51 @@ async function renderLeads() {
       const rows = await (await api("/api/leads")).json();
       tbody.innerHTML = rows.map((l) => {
         const reasons = l.score_reasons.map((c) => `<li>${c.points}/${c.max} · ${esc(c.reason)}</li>`).join("");
-        const state = l.opted_out ? '<span class="pill bad">opted out</span>' : esc(l.state);
+        const skipped = l.state === "lead_imported" && l.low_priority && !l.opted_out;
+        const pill = l.opted_out ? "bad" : skipped ? "sim" : "";
+        const state = pill ? `<span class="pill ${pill}">${esc(l.status_label)}</span>` : esc(l.status_label);
         const flags = (l.flags || []).map((f) => ` <span class="pill bad">${esc(f)}</span>`).join("");
-        return `<tr><td>${l.rank}</td>
+        let send = "";
+        if (l.state === "lead_imported" && !l.opted_out) {
+          send = skipped
+            ? `<button class="secondary warn" type="button" data-override="${esc(l.id)}" data-score="${l.score}">Override: send anyway</button>`
+            : `<button class="secondary" type="button" data-send="${esc(l.id)}">Send outreach</button>`;
+        }
+        const stop = l.opted_out ? "" : `<button class="secondary" type="button" data-stop="${esc(l.id)}">Simulate "STOP" reply</button>`;
+        return `<tr${skipped ? ' class="dim"' : ""}><td>${l.rank}</td>
           <td><details><summary><strong>${l.score}</strong></summary><ul class="reasons">${reasons}</ul></details></td>
           <td>${esc(l.full_name)}<br><span class="muted">${esc(l.email)}</span></td>
           <td>${esc(l.company)}<br><span class="muted">client ${esc(l.employer_id)}</span></td>
           <td>${state}${flags}</td><td>${l.follow_ups_sent ?? 0} / 2</td>
-          <td><button class="secondary" type="button" data-send="${esc(l.id)}">Send outreach</button>
-              <button class="secondary" type="button" data-stop="${esc(l.id)}">Simulate "STOP" reply</button></td></tr>`;
+          <td>${send} ${stop}</td></tr>`;
       }).join("") || '<tr><td colspan="7">No leads yet. Click "Import leads".</td></tr>';
       tbody.querySelectorAll("[data-send]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.send}/outreach`, {}); });
+      tbody.querySelectorAll("[data-override]").forEach((b) => {
+        b.onclick = () => {
+          const ok = confirm(`This lead is low priority (score ${b.dataset.score} < 30).\n\nSend the outreach email anyway? The override is recorded in the audit log under your name.`);
+          if (ok) { act(`/api/leads/${b.dataset.override}/outreach`, { override: true }); }
+        };
+      });
       tbody.querySelectorAll("[data-stop]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.stop}/inbound`, { body: "STOP" }); });
     } catch (e) { tbody.innerHTML = `<tr><td colspan="7">${esc(e.message)}</td></tr>`; }
   }
   await loadRows();
+}
+
+async function resetDemo() {
+  const word = prompt(
+    "Reset demo data?\n\nThis deletes all leads, cases, emails, opt-outs and client memory, then reseeds the sandbox.\n" +
+    "The current audit log is archived to a CSV file first, and the reset is recorded in the new log.\n" +
+    "Demo users and your sign-in are kept.\n\nType RESET to confirm:");
+  if (word === null) { return; }
+  try {
+    const r = await (await api("/api/admin/demo-reset", { confirm: word.trim() })).json();
+    alert(`Demo data reset.\nOld audit log archived as ${r.archived_audit_to} (chain was ${r.previous_chain.valid ? "valid" : "BROKEN"}).`);
+    location.hash = "#leads";
+    route();
+  } catch (e) {
+    alert(word.trim() === "RESET" ? `Reset failed: ${e.message}` : "Not reset: you must type RESET exactly.");
+  }
 }
 
 function route() {
@@ -129,6 +163,11 @@ async function start() {
   const sim = me.simulation ? ' <span class="pill sim">SIMULATION</span>' : "";
   document.getElementById("who").innerHTML = `${esc(me.display_name)} · ${esc(me.role)}${sim}`;
   document.getElementById("nav").innerHTML = PAGES.map((p) => `<a href="#${p.id}" data-id="${p.id}">${esc(p.title)}</a>`).join("");
+  if (me.role === "admin") {
+    const reset = document.getElementById("reset");
+    reset.hidden = false;
+    reset.onclick = resetDemo;
+  }
   document.getElementById("logout").onclick = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
     location.href = "/login";

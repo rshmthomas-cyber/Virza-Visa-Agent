@@ -51,8 +51,27 @@ def test_first_email_is_personalised_and_safe(imported):
     assert "Gulf Star Engineering Co" not in body                               # nothing about the similar client
 
 
-def test_low_score_lead_can_still_be_contacted_manually(imported):
-    assert outreach.start_outreach("LEAD-LI-019")["sent"] == 1
+def test_low_score_lead_needs_an_audited_override(imported):
+    with pytest.raises(outreach.LowPriorityLead):
+        outreach.start_outreach("LEAD-LI-019")
+    assert _mails_to("student@example-university.example") == []
+    assert outreach.start_outreach("LEAD-LI-019", actor="MOCK-REV-001", override=True)["sent"] == 1
+    override = [e for e in audit.entries(case_id="CASE-LI-019") if e["action"] == "outreach_override_low_priority"]
+    assert len(override) == 1 and override[0]["actor"] == "MOCK-REV-001"
+
+
+def test_normal_lead_needs_no_override(imported):
+    assert outreach.start_outreach("LEAD-LI-001")["sent"] == 1
+    assert not any(e["action"] == "outreach_override_low_priority" for e in audit.entries())
+
+
+def test_low_score_override_over_the_api(client):
+    from conftest import login
+    login(client, "reviewer")
+    client.post("/api/leads/import")
+    refused = client.post("/api/leads/LEAD-LI-019/outreach", json={})
+    assert refused.status_code == 409 and "19 scores 0 < 30" in refused.json()["detail"]
+    assert client.post("/api/leads/LEAD-LI-019/outreach", json={"override": True}).json()["sent"] == 1
 
 
 class _OnlineLLM:

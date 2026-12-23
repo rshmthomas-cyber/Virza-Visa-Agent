@@ -67,6 +67,16 @@ def test_ranking_is_by_score_then_id(imported):
     assert ranked[-1]["score"] == 0
 
 
+def test_status_label_explains_low_priority_skips(imported):
+    outreach.run_outreach()
+    rows = {r["id"]: r for r in leads.ranked_leads()}
+    assert rows["LEAD-LI-015"]["status_label"] == "skipped – low priority (score 20 < 30)"
+    assert rows["LEAD-LI-015"]["low_priority"] is True
+    assert rows["LEAD-LI-001"]["status_label"] == "first email sent" and rows["LEAD-LI-001"]["low_priority"] is False
+    outreach.handle_inbound("LEAD-LI-001", "STOP")
+    assert leads.ranked_leads()[0]["status_label"] == "opted out: all outreach stopped"
+
+
 def test_roles_in_text_handles_plurals():
     approved, unapproved = leads.roles_in_text("Hiring 6 HVAC technicians and 4 electricians, not domestic workers")
     assert approved == ["Electrician", "HVAC Technician"] and unapproved == ["Domestic Worker"]

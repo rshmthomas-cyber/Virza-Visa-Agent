@@ -77,6 +77,14 @@ class ChromaStore:
     def faq_count(self) -> int:
         return self._collection(FAQ_COLLECTION).count()
 
+    def drop_all_client_memory(self) -> int:
+        """Delete every client_* collection (demo reset only; reads nothing). Returns how many."""
+        names = [c if isinstance(c, str) else c.name for c in self._client.list_collections()]
+        dropped = [n for n in names if n.startswith("client_")]
+        for name in dropped:
+            self._client.delete_collection(name)
+        return len(dropped)
+
     # ------------------------------------------------------------ Per-client memory (F5)
     def add_client_memory(self, client_id: str, doc_id: str, text: str,
                           metadata: dict[str, Any] | None = None) -> None:

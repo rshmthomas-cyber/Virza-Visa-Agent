@@ -31,7 +31,7 @@ from .retry import RetryExhausted, with_retries
 
 MAX_FOLLOW_UPS = 2
 FOLLOW_UP_AFTER_DAYS = 3
-OUTREACH_MIN_SCORE = 30          # batch outreach skips leads below this priority score
+OUTREACH_MIN_SCORE = leads.OUTREACH_MIN_SCORE     # batch outreach skips leads below this priority score
 SEND_ATTEMPTS = 3                # transport retries per email (with backoff)
 FOLLOW_UP_STATES = ("outreach_sent", "follow_up_1")   # a follow-up is only sent while no reply has come
 
@@ -197,11 +197,25 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
 
 
 # ---------------------------------------------------------------- Use cases
-def start_outreach(lead_id: str, actor: str = "agent") -> dict[str, Any]:
-    """Send the first email to one lead (any score). Repeating it never sends a second copy."""
+class LowPriorityLead(Exception):
+    """A lead below OUTREACH_MIN_SCORE was contacted without an explicit override."""
+
+
+def is_low_priority(lead: dict[str, Any]) -> bool:
+    return lead["score"] < OUTREACH_MIN_SCORE
+
+
+def start_outreach(lead_id: str, actor: str = "agent", override: bool = False) -> dict[str, Any]:
+    """Send the first email to one lead. Repeating it never sends a second copy.
+    A low-priority lead (score below OUTREACH_MIN_SCORE) needs override=True, which is audited."""
     lead = leads.get(lead_id)
     if lead is None:
         raise KeyError(lead_id)
+    if is_low_priority(lead):
+        if not override:
+            raise LowPriorityLead(f"{lead_id} scores {lead['score']} < {OUTREACH_MIN_SCORE}: send needs an explicit override")
+        audit.record(actor, "outreach_override_low_priority", case_id=cases.case_id_for(lead["profile_id"]),
+                     detail={"score": lead["score"], "min_score": OUTREACH_MIN_SCORE})
     outbox_id = queue_email(lead, "outreach", 0, actor=actor)
     return {"lead_id": lead_id, "queued": outbox_id is not None, **deliver_pending(actor=actor)}
 

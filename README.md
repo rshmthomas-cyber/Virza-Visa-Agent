@@ -62,6 +62,7 @@ All tests run offline (FakeLLM, deterministic hash embedding, a temporary databa
 | `app/leads.py` | F1: import, de-duplicate, score with reasons, rank |
 | `app/outreach.py`, `app/optouts.py` | F2: drafting with AI disclosure, outbox, follow-ups (max 2), opt-outs |
 | `app/cases.py` | Case records and allowed state transitions (each change audited) |
+| `app/demo_reset.py` | Admin-only demo reset: archive audit log, clear, reseed |
 | `app/embeddings.py` | ONNX / Gemini / hash embeddings and the rule for choosing one |
 | `app/vector_store.py` | ChromaStore: shared FAQ collection plus one collection per client (client_id mandatory) |
 | `app/reference_data.py` | Loads `data/rules/rules.json` and `data/faq/starter_faq.json` (BVS starter pack) |
@@ -88,7 +89,11 @@ Sign in as `reviewer`, open **Leads** and click, in order:
 3. **Run follow-ups (+3 days)**: simulates three days passing. Click it again for the second follow-up; a third click sends nothing, because the limit is two.
 4. **Simulate "STOP" reply** on any row: that lead's outreach stops for good.
 
+Leads scoring below 30 show "skipped – low priority". A reviewer can still click **Override: send anyway**; the override is recorded in the audit log.
+
 Every email is on the **Mail catcher** page and every step is in the **Audit log**.
+
+**Rerunning the demo:** sign in as `admin` and click **Reset demo data** in the header, then type `RESET`. This clears all leads, cases, emails, opt-outs and client memory and reseeds the sandbox. The old audit log is first saved to `var/audit_archive/`. Set `DEMO_RESET_ENABLED=false` in `.env` to turn this off.
 
 ## Status
 
