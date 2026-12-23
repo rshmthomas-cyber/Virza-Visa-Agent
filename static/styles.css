@@ -1,0 +1,63 @@
+/* Visa agent UI. Design tokens copied from Attenara static/styles.css so both apps look like one family.
+   Fonts are self-hosted (static/vendor/inter, copied from Attenara): the UI works offline. */
+@font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("/static/vendor/inter/inter-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("/static/vendor/inter/inter-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url("/static/vendor/inter/inter-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 700; font-display: swap; src: url("/static/vendor/inter/inter-latin-700-normal.woff2") format("woff2"); }
+
+:root {
+  --navy: #142B46; --teal: #0D9488; --teal-700: #0F766E; --teal-50: #F0FDFA;
+  --indigo-600: #4F46E5; --indigo-50: #EEF2FF;
+  --canvas: #F4F6FA; --surface: #FFFFFF; --line: #E2E8F0; --zebra: #F8FAFC;
+  --text: var(--navy); --text-2: #475569; --muted: #5B6B80;
+  --red-700: #B91C1C; --red-50: #FEF2F2; --amber-800: #92400E; --amber-50: #FFFBEB;
+  --radius: 8px; --shadow: 0 1px 2px rgba(20, 43, 70, .05);
+  font-family: "Inter", "Segoe UI", system-ui, Arial, sans-serif;
+  font-size: 14px; line-height: 1.45; color: var(--text);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--text); }
+a { color: var(--teal-700); }
+
+/* sandbox banner: always visible */
+.sandbox-banner { background: var(--amber-50); color: var(--amber-800); border-bottom: 1px solid #FCD34D;
+  text-align: center; font-size: 12px; font-weight: 600; letter-spacing: .4px; padding: 6px 12px; }
+
+header { background: var(--navy); color: #fff; }
+.topbar { display: flex; align-items: center; gap: 14px; padding: 0 24px; height: 52px; }
+.wordmark { font-size: 18px; font-weight: 700; }
+.wordmark .dot { color: #5EEAD4; }
+.topbar .spacer { flex: 1; }
+.who { font-size: 13px; color: #CBD5E1; }
+nav { display: flex; gap: 4px; padding: 0 16px 8px; flex-wrap: wrap; }
+nav a { color: #CBD5E1; text-decoration: none; padding: 6px 10px; border-radius: 6px; font-size: 13px; font-weight: 500; }
+nav a:hover { color: #fff; background: rgba(255,255,255,.08); }
+nav a.active { color: #fff; background: var(--teal-700); }
+
+main { max-width: 1100px; margin: 24px auto; padding: 0 16px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 16px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 16px; margin: 0 0 12px; }
+.muted { color: var(--muted); }
+.pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.pill.sim { background: var(--amber-50); color: var(--amber-800); }
+.pill.ai { background: var(--indigo-50); color: var(--indigo-600); }
+.pill.ok { background: var(--teal-50); color: var(--teal-700); }
+.pill.bad { background: var(--red-50); color: var(--red-700); }
+
+button, .btn { font: inherit; font-weight: 600; border: 1px solid var(--teal-700); background: var(--teal-700); color: #fff;
+  padding: 7px 14px; border-radius: 6px; cursor: pointer; text-decoration: none; display: inline-block; }
+button.secondary, .btn.secondary { background: #fff; color: var(--teal-700); }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--teal-700); outline-offset: 2px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--text-2); font-weight: 600; }
+tbody tr:nth-child(even) { background: var(--zebra); }
+td.mono { font-family: Consolas, "Courier New", monospace; font-size: 12px; word-break: break-all; }
+
+label { display: block; font-weight: 600; margin: 12px 0 4px; }
+input { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.error { color: var(--red-700); margin-top: 10px; min-height: 1.2em; }
+.login { max-width: 380px; margin: 64px auto; }
+.toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }

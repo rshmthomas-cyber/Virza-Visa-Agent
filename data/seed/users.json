@@ -1,0 +1,8 @@
+{
+  "_note": "Demo users for the sandbox. Passwords are NOT stored here: each user's password is read from the environment variable named in password_env (.env), then hashed before it is saved.",
+  "users": [
+    {"id": "MOCK-REV-001", "username": "reviewer", "display_name": "Test Reviewer", "role": "reviewer", "password_env": "DEMO_PASSWORD_REVIEWER"},
+    {"id": "MOCK-VO-001", "username": "officer", "display_name": "Test Officer (SIMULATION)", "role": "officer", "password_env": "DEMO_PASSWORD_OFFICER"},
+    {"id": "MOCK-ADM-001", "username": "admin", "display_name": "Test Admin", "role": "admin", "password_env": "DEMO_PASSWORD_ADMIN"}
+  ]
+}

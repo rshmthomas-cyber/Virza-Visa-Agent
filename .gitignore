@@ -1,0 +1,20 @@
+# Secrets: never commit
+.env
+
+# Local environment and runtime data (SQLite, Chroma, encrypted documents, checkpoints)
+.venv/
+var/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# The assessment brief is marked Confidential by BVS: kept locally, not committed
+*.pdf
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

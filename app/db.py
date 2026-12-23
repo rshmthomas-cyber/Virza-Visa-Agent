@@ -1,0 +1,86 @@
+"""SQLite access: one shared connection, a lock, and four tiny helpers (tx, q, q1, now).
+
+Adapted from Attenara app/db.py. The difference: the connection is opened lazily from
+config.db_path(), and reset() closes it, so tests can point each test at its own temporary
+database. The schema lives in app/schema.sql and is applied on first connect (idempotent).
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import config
+
+SCHEMA_FILE = Path(__file__).with_name("schema.sql")
+
+_lock = threading.RLock()
+_conn: sqlite3.Connection | None = None
+
+
+def now() -> str:
+    """UTC timestamp, ISO 8601, second precision."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def conn() -> sqlite3.Connection:
+    """Return the shared connection, opening it (and creating tables) on first use."""
+    global _conn
+    with _lock:
+        if _conn is None:
+            c = sqlite3.connect(config.db_path(), check_same_thread=False)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys = ON")
+            c.executescript(SCHEMA_FILE.read_text(encoding="utf-8"))
+            c.commit()
+            _conn = c
+        return _conn
+
+
+def reset() -> None:
+    """Close the connection. The next call to conn() opens config.db_path() again."""
+    global _conn
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+        _conn = None
+
+
+@contextmanager
+def tx() -> Iterator[sqlite3.Connection]:
+    """A transaction: commits on success, rolls back on any exception."""
+    with _lock:
+        c = conn()
+        try:
+            yield c
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+
+
+def q(sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
+    with _lock:
+        return [dict(r) for r in conn().execute(sql, params).fetchall()]
+
+
+def q1(sql: str, params: tuple | list = ()) -> dict[str, Any] | None:
+    rows = q(sql, params)
+    return rows[0] if rows else None
+
+
+def dumps(obj: Any) -> str:
+    return json.dumps(obj, ensure_ascii=False, default=str, sort_keys=True)
+
+
+def loads(s: str | None, default: Any = None) -> Any:
+    if not s:
+        return default
+    try:
+        return json.loads(s)
+    except ValueError:
+        return default

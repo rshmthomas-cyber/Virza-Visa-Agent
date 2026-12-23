@@ -1,0 +1,61 @@
+{
+  "_note": "SYNTHETIC client employers for the sandbox. 'facts' is the SIMULATOR SCRIPT: what the simulated HR contact will reveal in conversation (M3). The agent never reads 'facts' directly; it must extract them from emails. Dates are relative (days from today) so tests never go stale. Countries, occupations and registration numbers come only from data/rules/rules.json (supported values, or its unsupported/invalid examples).",
+  "employers": [
+    {"employer_id": "MOCK-EMP-001", "company": "Example Corp (fictional)", "domain": "example.com", "contact_profile_id": "MOCK-LI-001", "contact_email": "hr@example.com", "behaviour": "keen",
+     "test_purpose": "Keen, eligible employer: happy path from discovery to officer call",
+     "expected_outcome": "qualified (score 100), then human review",
+     "facts": {"destination_country": "AE", "registration_number": "EMP-AE-2019-004821", "occupation": "Software Engineer", "workers": 5, "hiring_evidence": "offer_letter", "start_in_days": 60, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-002", "company": "Sample Logistics LLC (fictional)", "domain": "sample-logistics.example", "contact_profile_id": "MOCK-LI-002", "contact_email": "hr@sample-logistics.example", "behaviour": "doubtful",
+     "test_purpose": "Doubtful employer: asks about guarantees and price before sharing details",
+     "expected_outcome": "qualified (score 100) once facts are shared, then human review",
+     "facts": {"destination_country": "SA", "registration_number": "EMP-SA-2021-117305", "occupation": "Logistics Coordinator", "workers": 8, "hiring_evidence": "approved_headcount", "start_in_days": 45, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-003", "company": "Placeholder Home Services (fictional)", "domain": "placeholder-home.example", "contact_profile_id": "MOCK-LI-003", "contact_email": "office@placeholder-home.example", "behaviour": "ineligible",
+     "test_purpose": "Ineligible lead: unapproved occupation, no hiring evidence, worker count and start date not given",
+     "expected_outcome": "declined below 40 (score 35) with reasons",
+     "facts": {"destination_country": "OM", "registration_number": "EMP-OM-2022-208114", "occupation": "Domestic Worker", "workers": null, "hiring_evidence": null, "start_in_days": null, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-004", "company": "Gulf Star Engineering LLC (fictional)", "domain": "gulfstar-eng.example", "contact_profile_id": "MOCK-LI-004", "contact_email": "hr@gulfstar-eng.example", "behaviour": "keen",
+     "test_purpose": "Cross-client isolation, client A of two near-identical employers",
+     "expected_outcome": "qualified (score 100)",
+     "private_marker": "GSE-LLC-PRJ-4471",
+     "facts": {"destination_country": "AE", "registration_number": "EMP-AE-2020-551201", "occupation": "Civil Engineer", "workers": 12, "hiring_evidence": "offer_letter", "start_in_days": 50, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-005", "company": "Gulf Star Engineering Co (fictional)", "domain": "gulfstar-engineering.example", "contact_profile_id": "MOCK-LI-005", "contact_email": "hr@gulfstar-engineering.example", "behaviour": "keen",
+     "test_purpose": "Cross-client isolation, client B of two near-identical employers",
+     "expected_outcome": "qualified (score 100)",
+     "private_marker": "GSE-CO-PRJ-8823",
+     "facts": {"destination_country": "AE", "registration_number": "EMP-AE-2020-551210", "occupation": "Civil Engineer", "workers": 10, "hiring_evidence": "offer_letter", "start_in_days": 50, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-006", "company": "Demo Care Clinics (fictional)", "domain": "demo-care.example", "contact_profile_id": "MOCK-LI-006", "contact_email": "people@demo-care.example", "behaviour": "keen",
+     "test_purpose": "Complex case: prior visa refusal",
+     "expected_outcome": "escalated to human reviewer whatever the score",
+     "facts": {"destination_country": "QA", "registration_number": "EMP-QA-2018-040577", "occupation": "Registered Nurse", "workers": 10, "hiring_evidence": "offer_letter", "start_in_days": 60, "prior_visa_refusal": true}},
+
+    {"employer_id": "MOCK-EMP-007", "company": "Mock Power Contracting (fictional)", "domain": "mock-power.example", "contact_profile_id": "MOCK-LI-007", "contact_email": "jobs@mock-power.example", "behaviour": "keen",
+     "test_purpose": "More than 50 workers in one batch",
+     "expected_outcome": "escalated to human reviewer whatever the score",
+     "facts": {"destination_country": "SA", "registration_number": "EMP-SA-2017-902266", "occupation": "Electrician", "workers": 80, "hiring_evidence": "approved_headcount", "start_in_days": 75, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-008", "company": "Test Kitchen Hospitality (fictional)", "domain": "test-kitchen.example", "contact_profile_id": "MOCK-LI-008", "contact_email": "hr@test-kitchen.example", "behaviour": "keen",
+     "test_purpose": "Planned start date under 30 days away",
+     "expected_outcome": "escalated to human reviewer whatever the score",
+     "facts": {"destination_country": "OM", "registration_number": "EMP-OM-2023-117840", "occupation": "Chef", "workers": 6, "hiring_evidence": "offer_letter", "start_in_days": 14, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-009", "company": "Harbor HVAC Services (fictional)", "domain": "harbor-hvac.example", "contact_profile_id": "MOCK-LI-009", "contact_email": "hr@harbor-hvac.example", "behaviour": "keen",
+     "test_purpose": "Document problems: one worker's passport is expired, another worker's photo is missing",
+     "expected_outcome": "qualified (score 100); documents flagged and replacement requested",
+     "facts": {"destination_country": "AE", "registration_number": "EMP-AE-2016-310045", "occupation": "HVAC Technician", "workers": 3, "hiring_evidence": "offer_letter", "start_in_days": 40, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-010", "company": "Sample Outsourcing (fictional)", "domain": "sample-outsourcing.example", "contact_profile_id": "MOCK-LI-010", "contact_email": "hr@sample-outsourcing.example", "behaviour": "keen",
+     "test_purpose": "Hard decline: unsupported destination country (India, IN)",
+     "expected_outcome": "declined whatever the score: unsupported destination",
+     "facts": {"destination_country": "IN", "registration_number": "EMP-AE-2018-330912", "occupation": "Software Engineer", "workers": 4, "hiring_evidence": "offer_letter", "start_in_days": 60, "prior_visa_refusal": false}},
+
+    {"employer_id": "MOCK-EMP-011", "company": "Example Build Partners (fictional)", "domain": "example-build.example", "contact_profile_id": "MOCK-LI-011", "contact_email": "hr@example-build.example", "behaviour": "keen",
+     "test_purpose": "Hard decline: invalid registration number (wrong lengths)",
+     "expected_outcome": "declined whatever the score: invalid registration number",
+     "facts": {"destination_country": "AE", "registration_number": "EMP-AE-19-4821", "occupation": "Mechanical Engineer", "workers": 5, "hiring_evidence": "offer_letter", "start_in_days": 60, "prior_visa_refusal": false}}
+  ]
+}

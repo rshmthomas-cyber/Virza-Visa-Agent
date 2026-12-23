@@ -1,0 +1,95 @@
+{
+  "_source": "BVS starter FAQ (updated brief p.7). Mock data. Load into the vector database; may be extended; keep originals unchanged.",
+  "faq": [
+    {
+      "id": "FAQ-01",
+      "question": "What does BVS Global do, and who can use it?",
+      "answer": "We help registered employers prepare and submit work-visa applications for their workers, including document checks, form preparation and scheduling. We do not take applications from individual workers.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-02",
+      "question": "Which countries do you support?",
+      "answer": "The United Arab Emirates, Saudi Arabia, Qatar and Oman.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-03",
+      "question": "Which occupations can you process?",
+      "answer": "Software Engineer, Civil Engineer, Mechanical Engineer, Electrician, Registered Nurse, Accountant, HR Officer, Sales Executive, Logistics Coordinator, HVAC Technician, Chef and Warehouse Supervisor.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-04",
+      "question": "Which documents do you need for each worker?",
+      "answer": "A valid passport, the signed offer letter, qualification certificates and a recent passport-style photo.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-05",
+      "question": "How long does processing take?",
+      "answer": "As a guide, two to four weeks after all documents are complete. Timelines depend on the authority and can change, so this is an estimate, not a promise.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-06",
+      "question": "Can you guarantee that the visa will be approved?",
+      "answer": "No. The decision belongs to the authority. We prepare the application carefully, but we never guarantee an outcome.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-07",
+      "question": "How much does it cost?",
+      "answer": "The agent does not quote prices. A human consultant prepares a quote after the lead has qualified.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-08",
+      "question": "Am I speaking to a person or an AI?",
+      "answer": "You are speaking to an AI assistant from BVS Global. A human reviewer checks every qualified lead and every difficult case before the process continues.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-09",
+      "question": "How do I stop receiving emails from you?",
+      "answer": "Reply STOP or ask to be removed. All outreach stops straight away and your request is recorded.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-10",
+      "question": "How is our data protected?",
+      "answer": "Documents are stored encrypted, access is limited by role, and one client's information is never shown to another client.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-11",
+      "question": "What if a passport is expired or about to expire?",
+      "answer": "If a passport is expired, we flag it and ask for a replacement before going further.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-12",
+      "question": "What happens if a worker has had a visa refused before?",
+      "answer": "The case goes to the human reviewer, who decides how to proceed. The agent does not decide on its own.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-13",
+      "question": "Is there a limit on the number of workers or a minimum lead time?",
+      "answer": "Up to 50 workers can be processed in one batch, and the planned start date should be at least 30 days away. Larger batches or earlier start dates go to a human reviewer.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-14",
+      "question": "Can we reschedule a call?",
+      "answer": "Yes. Reply with a new preferred time and we will offer new slots and confirm by email.",
+      "origin": "bvs_starter"
+    },
+    {
+      "id": "FAQ-15",
+      "question": "Who makes the final visa decision?",
+      "answer": "The visa authority. In this exercise a test officer role approves, rejects or asks for more information, and that is a simulation.",
+      "origin": "bvs_starter"
+    }
+  ]
+}

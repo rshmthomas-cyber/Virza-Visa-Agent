@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · BVS Visa Agent (sandbox)</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="sandbox-banner">SANDBOX · SYNTHETIC DATA ONLY · nothing leaves this machine</div>
+  <main>
+    <div class="card login">
+      <h1>BVS Visa Agent</h1>
+      <p class="muted">Assessment prototype. Sign in with a demo user (see README).</p>
+      <form id="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <div class="error" id="error" role="alert"></div>
+        <button type="submit">Sign in</button>
+      </form>
+      <p class="muted" style="margin-top:16px;font-size:12px">
+        Roles: reviewer (MOCK-REV-001), officer (MOCK-VO-001, <span class="pill sim">SIMULATION</span>), admin.
+      </p>
+    </div>
+  </main>
+  <script>
+    document.getElementById("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const body = { username: event.target.username.value, password: event.target.password.value };
+      const res = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      if (res.ok) { location.href = "/app"; }
+      else { document.getElementById("error").textContent = "Wrong username or password."; }
+    });
+  </script>
+</body>
+</html>

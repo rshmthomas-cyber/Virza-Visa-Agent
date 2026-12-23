@@ -1,0 +1,187 @@
+-- Relational store for the visa agent (SQLite).
+-- All tables are created in M1 so later milestones never need a migration.
+-- Every row that belongs to a client carries employer_id, so per-client filtering is always possible.
+
+-- ---------------------------------------------------------------- People who log in
+CREATE TABLE IF NOT EXISTS users (
+    id            TEXT PRIMARY KEY,                -- e.g. MOCK-REV-001
+    username      TEXT NOT NULL UNIQUE,
+    display_name  TEXT NOT NULL,
+    role          TEXT NOT NULL CHECK (role IN ('reviewer', 'officer', 'admin')),
+    password_hash TEXT NOT NULL,                   -- pbkdf2_sha256$iterations$salt$hash (never plain text)
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash  TEXT PRIMARY KEY,                  -- SHA-256 of the cookie value; the cookie itself is never stored
+    user_id     TEXT NOT NULL REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------- Clients and their workers
+CREATE TABLE IF NOT EXISTS employers (
+    id                   TEXT PRIMARY KEY,         -- client_id, e.g. MOCK-EMP-001
+    company              TEXT NOT NULL,
+    domain               TEXT NOT NULL,
+    contact_profile_id   TEXT,                     -- MOCK-LI-xxx of the HR contact
+    contact_email        TEXT NOT NULL,
+    created_at           TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workers (
+    id                TEXT PRIMARY KEY,            -- e.g. MOCK-WK-001
+    employer_id       TEXT NOT NULL REFERENCES employers(id),
+    full_name         TEXT NOT NULL,
+    nationality       TEXT NOT NULL,
+    occupation        TEXT NOT NULL,
+    passport_number   TEXT NOT NULL,
+    date_of_birth     TEXT NOT NULL,
+    passport_expiry   TEXT NOT NULL,
+    documents_provided TEXT NOT NULL,              -- JSON list: which checklist items the synthetic set includes
+    created_at        TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------- Leads and cases
+CREATE TABLE IF NOT EXISTS leads (
+    id            TEXT PRIMARY KEY,
+    profile_id    TEXT NOT NULL,                   -- first MOCK-LI profile seen for this person
+    full_name     TEXT NOT NULL,
+    company       TEXT NOT NULL,
+    email         TEXT NOT NULL,
+    email_norm    TEXT NOT NULL UNIQUE,            -- lower-cased, trimmed: the duplicate key
+    employer_id   TEXT REFERENCES employers(id),
+    score         INTEGER,
+    score_reasons TEXT,                            -- JSON list
+    status        TEXT NOT NULL DEFAULT 'lead_imported',
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cases (
+    id            TEXT PRIMARY KEY,                -- also the LangGraph thread_id
+    lead_id       TEXT NOT NULL UNIQUE REFERENCES leads(id),
+    employer_id   TEXT REFERENCES employers(id),
+    state         TEXT NOT NULL,
+    follow_ups_sent INTEGER NOT NULL DEFAULT 0 CHECK (follow_ups_sent BETWEEN 0 AND 2),
+    flags         TEXT NOT NULL DEFAULT '[]',      -- JSON list, e.g. injection_attempt
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS opt_outs (
+    email_norm  TEXT PRIMARY KEY,
+    reason      TEXT,
+    created_at  TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------- Email (outbox pattern + mail catcher)
+CREATE TABLE IF NOT EXISTS outbox (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key  TEXT NOT NULL UNIQUE,         -- lead_id + email_type + sequence_number
+    lead_id          TEXT NOT NULL,
+    employer_id      TEXT,
+    email_type       TEXT NOT NULL,
+    sequence_number  INTEGER NOT NULL,
+    to_addr          TEXT NOT NULL,
+    subject          TEXT NOT NULL,
+    body             TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent', 'failed', 'blocked')),
+    attempts         INTEGER NOT NULL DEFAULT 0,
+    last_error       TEXT,
+    created_at       TEXT NOT NULL,
+    sent_at          TEXT
+);
+
+CREATE TABLE IF NOT EXISTS mail_messages (           -- the local mail catcher: nothing leaves the sandbox
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    idempotency_key  TEXT NOT NULL UNIQUE,         -- a second send with the same key is ignored
+    direction        TEXT NOT NULL CHECK (direction IN ('outbound', 'inbound')),
+    from_addr        TEXT NOT NULL,
+    to_addr          TEXT NOT NULL,
+    subject          TEXT NOT NULL,
+    body             TEXT NOT NULL,
+    employer_id      TEXT,
+    created_at       TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversations (           -- F5 memory (relational copy; Chroma holds the vectors)
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    employer_id  TEXT NOT NULL,
+    case_id      TEXT,
+    role         TEXT NOT NULL CHECK (role IN ('agent', 'client', 'system')),
+    text         TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------- Qualification and human review
+CREATE TABLE IF NOT EXISTS qualifications (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id      TEXT NOT NULL,
+    score        INTEGER NOT NULL,
+    outcome      TEXT NOT NULL,                    -- declined | human_review | qualified
+    checks       TEXT NOT NULL,                    -- JSON: each check's points and result
+    reasons      TEXT NOT NULL,                    -- JSON: plain-English reasons
+    created_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_items (
+    id           TEXT PRIMARY KEY,
+    case_id      TEXT NOT NULL,
+    kind         TEXT NOT NULL,                    -- qualification | form_approval | tough_case
+    status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'edited')),
+    payload      TEXT NOT NULL,
+    decided_by   TEXT,
+    decision_note TEXT,
+    created_at   TEXT NOT NULL,
+    decided_at   TEXT
+);
+
+-- ---------------------------------------------------------------- Documents and forms
+CREATE TABLE IF NOT EXISTS documents (
+    id             TEXT PRIMARY KEY,
+    case_id        TEXT NOT NULL,
+    employer_id    TEXT NOT NULL,
+    worker_id      TEXT,
+    doc_type       TEXT NOT NULL CHECK (doc_type IN ('passport', 'offer_letter', 'qualifications', 'photo')),
+    filename       TEXT NOT NULL,
+    encrypted_path TEXT NOT NULL,                  -- Fernet-encrypted file on disk
+    extracted      TEXT,                           -- JSON: field -> {value, confidence}
+    flags          TEXT NOT NULL DEFAULT '[]',
+    created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS form_fields (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id          TEXT NOT NULL,
+    worker_id        TEXT,
+    field            TEXT NOT NULL,
+    value            TEXT,                         -- NULL when not found: never guessed
+    source_document  TEXT,
+    confidence       REAL,
+    flagged          INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (case_id, worker_id, field)
+);
+
+-- ---------------------------------------------------------------- Calendar and video bookings
+CREATE TABLE IF NOT EXISTS bookings (
+    id          TEXT PRIMARY KEY,                  -- MOCK-CALL-001, ...
+    kind        TEXT NOT NULL CHECK (kind IN ('calendar', 'video')),
+    case_id     TEXT,
+    slot        TEXT NOT NULL,
+    attendee    TEXT,
+    link        TEXT,
+    created_at  TEXT NOT NULL
+);
+
+-- ---------------------------------------------------------------- Tamper-evident audit log
+CREATE TABLE IF NOT EXISTS audit_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts         TEXT NOT NULL,
+    actor      TEXT NOT NULL,
+    action     TEXT NOT NULL,
+    case_id    TEXT NOT NULL DEFAULT '',
+    detail     TEXT NOT NULL DEFAULT '',
+    prev_hash  TEXT NOT NULL,
+    hash       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_case ON audit_log(case_id);

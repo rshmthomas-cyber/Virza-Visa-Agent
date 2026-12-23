@@ -1,0 +1,88 @@
+{
+  "_source": "BVS Global AI Executive Assessment, starter pack (updated brief p.6). Mock rules for this assessment only.",
+  "supported_countries": [
+    {
+      "name": "United Arab Emirates",
+      "code": "AE"
+    },
+    {
+      "name": "Saudi Arabia",
+      "code": "SA"
+    },
+    {
+      "name": "Qatar",
+      "code": "QA"
+    },
+    {
+      "name": "Oman",
+      "code": "OM"
+    }
+  ],
+  "approved_occupations": {
+    "Engineering": [
+      "Software Engineer",
+      "Civil Engineer",
+      "Mechanical Engineer",
+      "Electrician"
+    ],
+    "Healthcare": [
+      "Registered Nurse"
+    ],
+    "Business": [
+      "Accountant",
+      "HR Officer",
+      "Sales Executive",
+      "Logistics Coordinator"
+    ],
+    "Trades and operations": [
+      "HVAC Technician",
+      "Chef",
+      "Warehouse Supervisor"
+    ]
+  },
+  "unapproved_examples": [
+    "Taxi Driver",
+    "Domestic Worker"
+  ],
+  "registration_number": {
+    "pattern": "EMP-[country code]-[year]-[6 digits]",
+    "regex": "^EMP-(AE|SA|QA|OM)-\\d{4}-\\d{6}$",
+    "valid_examples": [
+      "EMP-AE-2019-004821",
+      "EMP-SA-2021-117305"
+    ],
+    "invalid_examples": {
+      "EMP-IN-2019-004821": "code not supported",
+      "EMP-AE-19-4821": "wrong lengths",
+      "AE2019004821": "no prefix"
+    }
+  },
+  "batch": {
+    "min_workers": 1,
+    "max_workers": 50
+  },
+  "timeline": {
+    "min_days_to_start": 30
+  },
+  "score_weights": {
+    "hiring_need": 20,
+    "number_of_workers": 15,
+    "destination_country": 20,
+    "eligibility_occupation": 20,
+    "eligibility_registration": 15,
+    "timeline": 10
+  },
+  "outcome_bands": {
+    "qualifies_min": 70,
+    "review_min": 40
+  },
+  "hard_decline": [
+    "unsupported_destination_country",
+    "invalid_registration_number"
+  ],
+  "always_escalate": [
+    "prior_visa_refusal",
+    "more_than_50_workers",
+    "start_date_under_30_days"
+  ]
+}
