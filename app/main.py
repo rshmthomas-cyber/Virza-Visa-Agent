@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audit, auth, config, db, providers
+from . import audit, auth, config, db, leads, outreach, providers
 
 log = logging.getLogger("visa_agent")
 
@@ -120,6 +121,63 @@ def api_audit_export(user: dict = Depends(auth.require_role("admin"))) -> PlainT
 def api_mail(employer_id: str | None = None,
              user: dict = Depends(auth.require_role("reviewer", "admin"))) -> list[dict[str, Any]]:
     return providers.mail().messages(employer_id=employer_id)
+
+
+# ---------------------------------------------------------------- F1 lead intake
+STAFF = ("reviewer", "admin")
+
+
+@app.post("/api/leads/import")
+def api_import_leads(user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    return leads.import_leads(actor=user["id"])
+
+
+@app.get("/api/leads")
+def api_leads(user: dict = Depends(auth.require_role(*STAFF))) -> list[dict[str, Any]]:
+    return leads.ranked_leads()
+
+
+# ---------------------------------------------------------------- F2 outreach
+class OutreachBody(BaseModel):
+    min_score: int = outreach.OUTREACH_MIN_SCORE
+
+
+class FollowUpBody(BaseModel):
+    days_ahead: int = 0          # demo clock: run follow-ups as if this many days had passed
+
+
+class InboundBody(BaseModel):
+    body: str
+    subject: str = "Re: work-visa support"
+
+
+@app.post("/api/outreach/run")
+def api_run_outreach(body: OutreachBody | None = None,
+                     user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    return outreach.run_outreach(min_score=(body or OutreachBody()).min_score, actor=user["id"])
+
+
+@app.post("/api/outreach/follow-ups")
+def api_follow_ups(body: FollowUpBody | None = None,
+                   user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    days = max(0, min((body or FollowUpBody()).days_ahead, 60))
+    now = datetime.now(timezone.utc) + timedelta(days=days)
+    return outreach.run_follow_ups(now=now, actor=user["id"])
+
+
+@app.post("/api/leads/{lead_id}/outreach")
+def api_start_outreach(lead_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    if leads.get(lead_id) is None:
+        raise HTTPException(status_code=404, detail="No such lead")
+    return outreach.start_outreach(lead_id, actor=user["id"])
+
+
+@app.post("/api/leads/{lead_id}/inbound")
+def api_inbound(lead_id: str, body: InboundBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    """Record a reply from the lead (used by the Leads page now and the employer simulator in M3)."""
+    if leads.get(lead_id) is None:
+        raise HTTPException(status_code=404, detail="No such lead")
+    return outreach.handle_inbound(lead_id, body.body, subject=body.subject, actor=user["id"])
 
 
 # ---------------------------------------------------------------- Mock LinkedIn API (sandbox lead source)

@@ -60,4 +60,8 @@ label { display: block; font-weight: 600; margin: 12px 0 4px; }
 input { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
 .error { color: var(--red-700); margin-top: 10px; min-height: 1.2em; }
 .login { max-width: 380px; margin: 64px auto; }
+.mail-body { white-space: pre-wrap; font-family: inherit; background: var(--zebra); border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 8px 0 0; }
+.reasons { margin: 6px 0 0; padding-left: 16px; font-size: 12px; color: var(--text-2); min-width: 260px; }
+details summary { cursor: pointer; }
+td button { margin: 2px 0; padding: 4px 8px; font-size: 12px; }
 .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }

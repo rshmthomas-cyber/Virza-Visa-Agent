@@ -14,15 +14,14 @@ from __future__ import annotations
 import json
 import logging
 import re
-import time
-import urllib.error
 import urllib.request
-from typing import Any, Callable, TypeVar
+from functools import partial
+from typing import Any
 
 from . import config
+from .retry import with_retries as _with_retries
 
 log = logging.getLogger("visa_agent.llm")
-T = TypeVar("T")
 
 
 class LLMError(RuntimeError):
@@ -30,21 +29,8 @@ class LLMError(RuntimeError):
     fallback and flag the case for the reviewer; the app never crashes on it."""
 
 
-# ---------------------------------------------------------------- Retries with backoff
-def with_retries(fn: Callable[[], T], *, attempts: int = 3, base_delay: float = 0.5,
-                 sleep: Callable[[float], None] = time.sleep, what: str = "call") -> T:
-    """Run fn(); on an exception wait base_delay, 2x, 4x ... and try again.
-    After the last attempt, raise LLMError (the original error is chained, not printed)."""
-    last: Exception | None = None
-    for attempt in range(1, attempts + 1):
-        try:
-            return fn()
-        except Exception as e:                     # network, HTTP 429/5xx, bad JSON ...
-            last = e
-            log.warning("%s failed (attempt %d/%d): %s", what, attempt, attempts, type(e).__name__)
-            if attempt < attempts:
-                sleep(base_delay * (2 ** (attempt - 1)))
-    raise LLMError(f"{what} failed after {attempts} attempts") from last
+# Retries with backoff (app/retry.py); a final failure raises LLMError.
+with_retries = partial(_with_retries, error=LLMError)
 
 
 def parse_json(text: str) -> dict[str, Any]:
@@ -58,6 +44,7 @@ def parse_json(text: str) -> dict[str, Any]:
 # ---------------------------------------------------------------- Gemini
 class GeminiLLM:
     name = "gemini"
+    offline = False
 
     def __init__(self, api_key: str | None = None, model: str | None = None, timeout: float = 30):
         self._key = api_key or config.gemini_api_key()
@@ -103,6 +90,7 @@ class FakeLLM:
     Later milestones extend this with the scripted behaviour they need.
     """
     name = "fake"
+    offline = True          # callers use their deterministic template text instead of a model draft
 
     def __init__(self, text_replies: list[str] | None = None, json_replies: list[dict[str, Any]] | None = None):
         self.text_replies = list(text_replies or [])

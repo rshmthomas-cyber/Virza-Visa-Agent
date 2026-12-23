@@ -31,7 +31,8 @@ def test_every_protected_route_rejects_anonymous_requests(client):
 
 
 def test_every_protected_route_enforces_its_roles(client):
-    """For each route, each role that is NOT allowed gets 403; each allowed role gets through."""
+    """For each route, each role that is NOT allowed gets 403; each allowed role gets past the role
+    check (it may then get 404/422 because the walker sends no path data or body)."""
     for route in _protected_routes():
         allowed = set(_role_dependencies(route)[0].allowed_roles)
         for role in auth.ROLES:
@@ -42,7 +43,7 @@ def test_every_protected_route_enforces_its_roles(client):
                     continue                        # would end the session mid-test; covered below
                 status = client.request(method, route.path).status_code
                 if role in allowed:
-                    assert status == 200, f"{role} should reach {method} {route.path}, got {status}"
+                    assert status not in (401, 403), f"{role} should reach {method} {route.path}, got {status}"
                 else:
                     assert status == 403, f"{role} should be refused {method} {route.path}, got {status}"
 

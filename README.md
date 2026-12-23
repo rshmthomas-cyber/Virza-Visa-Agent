@@ -58,7 +58,10 @@ All tests run offline (FakeLLM, deterministic hash embedding, a temporary databa
 | `app/config.py` | The one config file: paths and which implementation backs each interface |
 | `app/interfaces.py` | Replaceable interfaces: LeadSource, MailTransport, Calendar, VideoBooking, LLMProvider, VectorStore |
 | `app/mocks/` | Sandbox implementations: MockLinkedIn, MailCatcher, MockCalendar, MockVideo |
-| `app/llm.py` | GeminiLLM, FakeLLM, retries with backoff |
+| `app/llm.py`, `app/retry.py` | GeminiLLM, FakeLLM; retries with backoff (shared with email delivery) |
+| `app/leads.py` | F1: import, de-duplicate, score with reasons, rank |
+| `app/outreach.py`, `app/optouts.py` | F2: drafting with AI disclosure, outbox, follow-ups (max 2), opt-outs |
+| `app/cases.py` | Case records and allowed state transitions (each change audited) |
 | `app/embeddings.py` | ONNX / Gemini / hash embeddings and the rule for choosing one |
 | `app/vector_store.py` | ChromaStore: shared FAQ collection plus one collection per client (client_id mandatory) |
 | `app/reference_data.py` | Loads `data/rules/rules.json` and `data/faq/starter_faq.json` (BVS starter pack) |
@@ -76,6 +79,17 @@ Several building blocks are adapted from my earlier prototypes, Attenara and Att
 Multi-Agents (INERA). Each reused block names its origin in a comment: the `.env` loader, the
 SQLite helpers, the audit hash chain, the Gemini HTTP call and the UI design tokens and fonts.
 
+## Try it (M2)
+
+Sign in as `reviewer`, open **Leads** and click, in order:
+
+1. **Import leads**: 20 mock profiles become 19 leads (one duplicate removed), ranked by score. Click a score to see its reasons.
+2. **Run outreach**: every lead scoring 30 or more gets a personalised first email that discloses it was written by an AI.
+3. **Run follow-ups (+3 days)**: simulates three days passing. Click it again for the second follow-up; a third click sends nothing, because the limit is two.
+4. **Simulate "STOP" reply** on any row: that lead's outreach stops for good.
+
+Every email is on the **Mail catcher** page and every step is in the **Audit log**.
+
 ## Status
 
-Milestone M1 (skeleton) is complete. The functional modules F1 to F11 arrive in M2 to M7.
+M1 (skeleton) and M2 (F1 lead intake, F2 outreach) are complete. F3 to F11 arrive in M3 to M7.

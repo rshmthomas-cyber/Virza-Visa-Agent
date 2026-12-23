@@ -71,6 +71,7 @@ class VideoBooking(Protocol):
 @runtime_checkable
 class LLMProvider(Protocol):
     name: str
+    offline: bool       # True for FakeLLM: callers then use deterministic template text
 
     def generate(self, system: str, prompt: str) -> str:
         ...

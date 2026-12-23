@@ -26,6 +26,30 @@ A running log. Each entry says what was decided and why. The newest milestone is
 
 **D11. Qualification band boundaries.** The suggested weights only produce multiples of 5, so a total of exactly 39 or 69 can never occur. The band function is therefore unit-tested directly at 39/40/69/70, and the full rules are tested at reachable totals (35/40/65/70). *(Implemented in M4.)*
 
-### Open question for M4
+**D12. Unapproved occupations fail eligibility. This is our interpretation of the brief; decided 2026-12-23 and implemented in M4.**
+- If **all** requested roles are unapproved, the lead gets a **hard decline whatever the score**, with reasons, alongside the brief's two hard declines (unsupported country, invalid registration number).
+- If **some** roles are approved and some are not, the case goes **to the human reviewer as a tough case**, with the unapproved roles listed.
+- *Why:* scoring alone would let an employer hiring only Taxi Drivers score 80 and qualify. That would break the brief's "ineligible lead politely declined" test. Page 6 says roles not on the approved list "fail the eligibility check", which matches the brief treating an invalid registration number as a hard decline.
+- *Tests (M4):* one per branch. The seed data moves from one `occupation` per employer to a list of roles, so the mixed case can be seeded.
 
-With the suggested split, an unapproved occupation costs only 20 points. An employer that is otherwise fully eligible but hiring, for example, Taxi Drivers would score 80 and "qualify". The brief says roles not on the list "fail the eligibility check". This needs a decision in M4: add "occupation not on the approved list" to the hard-decline reasons (and document it as our own rule, which page 6 allows), or keep it as points only. The seeded ineligible persona (MOCK-EMP-003) scores 35, so its test does not depend on this decision.
+## M2: lead intake (F1) and outreach (F2)
+
+**D13. Duplicates are keyed on the normalised email.** The key is the email trimmed and lower-cased, and `leads.email_norm` is UNIQUE in SQLite. Every skipped duplicate is audited with the lead it duplicated. *Why:* the email is the identity that outreach actually uses, and a database constraint holds even if the code has a bug.
+
+**D14. The lead score is an outreach priority, not the qualification score.** It is computed in code from the public profile only (total 100): an approved role named in the hiring signal 35, an HR/recruitment contact 20, based in a supported country 20, any hiring signal 10, a recent post 15 (8 if 15 to 30 days old). Every check stores its points and a plain-English reason. Batch outreach contacts leads scoring 30 or more; a reviewer can still contact any lead by hand. Approved roles and countries come from rules.json. *Why:* F1 asks us to rank leads before any conversation has happened. The F6 qualification score needs facts the lead has not given yet, so the two are kept separate.
+
+**D15. Every lead belongs to a client from import onwards.** A lead whose email matches a seeded employer gets that employer's id; any other lead gets `CLIENT-<profile id>`. *Why:* per-client memory and isolation (F5) then work the same way for every lead, with no special cases.
+
+**D16. The outbox pattern with an idempotency key.** The key is `<lead_id>:<email_type>:<sequence_number>` and is UNIQUE. Delivery goes through the MailTransport with three retries and backoff. Marking the email sent, moving the case state and writing the audit entry happen in one transaction (nested `db.tx()` blocks join the outer one). The mail catcher also stores each key once, so a crash between "sent" and "marked sent" cannot produce a second email. If delivery still fails, the row is marked `failed` and the case is flagged `email_delivery_failed` for the reviewer; the app does not crash.
+
+**D17. Safety rules are enforced in code, not by the LLM.**
+- `compose()` always appends the AI disclosure and the opt-out line, and delivery refuses any body that lacks the disclosure.
+- The opt-out check runs when an email is queued and again just before it is delivered.
+- Follow-ups: the code refuses a sequence number above 2, and the database has `CHECK (follow_ups_sent BETWEEN 0 AND 2)`.
+- A reply from the lead cancels any follow-up already waiting in the outbox.
+
+**D18. The LLM writes at most one personalised opening sentence; everything else is fixed text.** The services paragraph is built from FAQ-01 and the countries in rules.json. In offline mode (FakeLLM), when the model fails, or when its sentence mentions prices or guarantees or runs over 300 characters, a template sentence is used instead. *Why:* emails stay accurate and compliant even when the model misbehaves. The M3 output guard will add a second check on every outbound email.
+
+**D19. Opt-out detection is conservative.** It triggers on phrases such as "unsubscribe", "remove me", "opt out", "stop emailing" or "do not contact us", and on the word STOP when it is written in capitals or starts the reply. "We can't stop hiring" is therefore not an opt-out. An opt-out stops all outreach to that address: pending emails are blocked, the case moves to `outreach_stopped`, and the duplicate profile cannot bring the address back.
+
+**D20. Follow-ups run on a demo clock.** A follow-up is due 3 days after the last email if the lead has not replied. `run_follow_ups(now=...)` takes the time as a parameter, so tests and the demo ("Run follow-ups (+3 days)") can simulate days passing without waiting.

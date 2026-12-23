@@ -26,7 +26,7 @@ from typing import Any
 from chromadb import Documents, EmbeddingFunction, Embeddings
 
 from . import config
-from .llm import with_retries
+from .retry import with_retries
 
 log = logging.getLogger("visa_agent.embeddings")
 

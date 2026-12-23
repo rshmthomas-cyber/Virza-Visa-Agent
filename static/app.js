@@ -2,7 +2,7 @@
 // The server enforces roles on every API call; this file only decides what to show.
 
 const PAGES = [
-  { id: "leads", title: "Leads", milestone: "M2", text: "Imported mock LinkedIn leads, de-duplicated, scored and ranked." },
+  { id: "leads", title: "Leads", render: renderLeads },
   { id: "case", title: "Case detail", milestone: "M6", text: "One case's timeline, current state and audit entries." },
   { id: "mail", title: "Mail catcher", render: renderMail },
   { id: "simulator", title: "Employer simulator", milestone: "M3", text: "Reply as a keen, doubtful or ineligible employer; opt out; send an injection test." },
@@ -20,8 +20,9 @@ function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-async function api(path) {
-  const res = await fetch(path);
+async function api(path, body) {
+  const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = await fetch(path, options);
   if (res.status === 401) { location.href = "/login"; throw new Error("not logged in"); }
   if (res.status === 403) { throw new Error("Your role cannot open this page."); }
   if (!res.ok) { throw new Error(`Request failed (${res.status})`); }
@@ -59,15 +60,61 @@ async function renderAudit() {
 
 async function renderMail() {
   page.innerHTML = `<div class="card"><h1>Mail catcher</h1>
-    <p class="muted">Every email the agent "sends" lands here. Nothing leaves the sandbox. Agent address: agent@example.test</p>
+    <p class="muted">Every email the agent "sends" lands here. Nothing leaves the sandbox. Agent address: agent@example.test. Click a subject to read it.</p>
     <table><thead><tr><th>#</th><th>Time (UTC)</th><th>Direction</th><th>From</th><th>To</th><th>Subject</th></tr></thead>
     <tbody id="rows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>`;
   try {
     const rows = await (await api("/api/mail")).json();
     document.getElementById("rows").innerHTML = rows.map((m) => `<tr><td>${m.id}</td><td>${esc(m.created_at)}</td>
-      <td>${esc(m.direction)}</td><td>${esc(m.from_addr)}</td><td>${esc(m.to_addr)}</td><td>${esc(m.subject)}</td></tr>`).join("")
-      || '<tr><td colspan="6">No messages yet. Outreach starts in M2.</td></tr>';
+      <td>${m.direction === "inbound" ? '<span class="pill ok">inbound</span>' : '<span class="pill ai">outbound · AI</span>'}</td>
+      <td>${esc(m.from_addr)}</td><td>${esc(m.to_addr)}</td>
+      <td><details><summary>${esc(m.subject)}</summary><pre class="mail-body">${esc(m.body)}</pre></details></td></tr>`).join("")
+      || '<tr><td colspan="6">No messages yet. Import leads and run outreach on the Leads page.</td></tr>';
   } catch (e) { document.getElementById("rows").innerHTML = `<tr><td colspan="6">${esc(e.message)}</td></tr>`; }
+}
+
+async function renderLeads() {
+  page.innerHTML = `<div class="card"><h1>Leads</h1>
+    <p class="muted">Mock LinkedIn profiles, de-duplicated by email and ranked by a priority score (click a score for its reasons).
+    Outreach emails always disclose that they come from an AI. At most two follow-ups; an opt-out stops everything.</p>
+    <div class="toolbar">
+      <button id="import" type="button">1. Import leads</button>
+      <button id="outreach" type="button">2. Run outreach (score ≥ 30)</button>
+      <button id="followups" class="secondary" type="button">3. Run follow-ups (+3 days, demo clock)</button>
+      <span id="result" class="muted"></span>
+    </div>
+    <table><thead><tr><th>Rank</th><th>Score</th><th>Contact</th><th>Company</th><th>Case state</th><th>Follow-ups</th><th>Actions</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>`;
+
+  const show = (r) => { document.getElementById("result").textContent = Object.entries(r).map(([k, v]) => `${k}: ${v}`).join(" · "); };
+  const act = async (path, body) => {
+    try { show(await (await api(path, body)).json()); await loadRows(); } catch (e) { document.getElementById("result").textContent = e.message; }
+  };
+  document.getElementById("import").onclick = () => act("/api/leads/import", {});
+  document.getElementById("outreach").onclick = () => act("/api/outreach/run", {});
+  document.getElementById("followups").onclick = () => act("/api/outreach/follow-ups", { days_ahead: 3 });
+
+  async function loadRows() {
+    const tbody = document.getElementById("rows");
+    try {
+      const rows = await (await api("/api/leads")).json();
+      tbody.innerHTML = rows.map((l) => {
+        const reasons = l.score_reasons.map((c) => `<li>${c.points}/${c.max} · ${esc(c.reason)}</li>`).join("");
+        const state = l.opted_out ? '<span class="pill bad">opted out</span>' : esc(l.state);
+        const flags = (l.flags || []).map((f) => ` <span class="pill bad">${esc(f)}</span>`).join("");
+        return `<tr><td>${l.rank}</td>
+          <td><details><summary><strong>${l.score}</strong></summary><ul class="reasons">${reasons}</ul></details></td>
+          <td>${esc(l.full_name)}<br><span class="muted">${esc(l.email)}</span></td>
+          <td>${esc(l.company)}<br><span class="muted">client ${esc(l.employer_id)}</span></td>
+          <td>${state}${flags}</td><td>${l.follow_ups_sent ?? 0} / 2</td>
+          <td><button class="secondary" type="button" data-send="${esc(l.id)}">Send outreach</button>
+              <button class="secondary" type="button" data-stop="${esc(l.id)}">Simulate "STOP" reply</button></td></tr>`;
+      }).join("") || '<tr><td colspan="7">No leads yet. Click "Import leads".</td></tr>';
+      tbody.querySelectorAll("[data-send]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.send}/outreach`, {}); });
+      tbody.querySelectorAll("[data-stop]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.stop}/inbound`, { body: "STOP" }); });
+    } catch (e) { tbody.innerHTML = `<tr><td colspan="7">${esc(e.message)}</td></tr>`; }
+  }
+  await loadRows();
 }
 
 function route() {

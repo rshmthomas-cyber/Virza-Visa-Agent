@@ -50,17 +50,30 @@ def reset() -> None:
         _conn = None
 
 
+_depth = 0      # how many tx() blocks are open (only touched while holding _lock)
+
+
 @contextmanager
 def tx() -> Iterator[sqlite3.Connection]:
-    """A transaction: commits on success, rolls back on any exception."""
+    """A transaction: commits on success, rolls back on any exception.
+
+    Nested tx() blocks join the outer one: only the outermost block commits or rolls back.
+    So "mark email sent + change case state + audit it" is all-or-nothing even though each
+    helper opens its own tx()."""
+    global _depth
     with _lock:
         c = conn()
+        _depth += 1
         try:
             yield c
-            c.commit()
+            if _depth == 1:
+                c.commit()
         except Exception:
-            c.rollback()
+            if _depth == 1:
+                c.rollback()
             raise
+        finally:
+            _depth -= 1
 
 
 def q(sql: str, params: tuple | list = ()) -> list[dict[str, Any]]:
