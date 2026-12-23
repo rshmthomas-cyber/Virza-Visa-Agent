@@ -75,3 +75,14 @@ A running log. Each entry says what was decided and why. The newest milestone is
 **D29. The employer simulator is scripted and deterministic.** It plays the lead's HR contact from `data/seed/employers.json` (keen / doubtful / ineligible) and states the employer's facts in conversation. The agent must take those facts from the emails, not from the seed file. Test buttons send a guarantee request, an injection, natural-language opt-outs, or custom text. Every simulated message goes through the same `handle_inbound()` as a real reply. An LLM-played employer is a possible extension (M8).
 
 **D30. Reviewer items are created now and decided in M4.** M3 opens `handover`, `tough_case` and `possible_opt_out` items in `review_items`. The reviewer dashboard, and clearing a hold (resume or confirm the opt-out), come with F7 in M4.
+
+## Gate fix after M3: opt-out detection
+
+**D31. Opt-out detection has three layers, and the first two need no API key.** (Refines D23.) Manual testing found that "We do not want to receive any more follow up from you" was missed in FakeLLM mode. The code rules only knew fixed phrases, and the LLM check does not run without a key. Now:
+- **(1) Code rules work by structure:** negation + wish + contact within one clause, "no more/further" + contact, "stop/cease" + contact, and the explicit phrases. The text is normalised first (typos fixed by fuzzy matching against a small vocabulary; real words such as "contract" are protected).
+- **(2) An offline semantic check** compares each sentence with opt-out and normal-reply anchor sentences using the local embedding model.
+- **(3) The LLM** runs when a key is set.
+
+Layers 1 and 2 run first, before the injection screen. The strictest result wins, and *unsure* holds the case with nothing sent. No confirmation email is sent after an opt-out (FAQ-09: "your request is recorded").
+
+The labelled set (`data/optouts/eval_set.json`, 80 replies) has held-out rounds whose first-pass results are reported honestly in `docs/EVALUATION.md`. It runs as regression tests on every test run. *Why:* the gate must not depend on one keyword list or on an API key. The cost is an occasional false hold for a reviewer, which is preferable to one unwanted email.

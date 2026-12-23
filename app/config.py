@@ -45,6 +45,8 @@ RULES_FILE = ROOT / "data" / "rules" / "rules.json"
 FAQ_FILE = ROOT / "data" / "faq" / "starter_faq.json"
 FAQ_PARAPHRASES_FILE = ROOT / "data" / "faq" / "faq_paraphrases.json"
 SEED_DIR = ROOT / "data" / "seed"
+OPTOUT_ANCHORS_FILE = ROOT / "data" / "optouts" / "semantic_anchors.json"
+OPTOUT_EVAL_FILE = ROOT / "data" / "optouts" / "eval_set.json"
 STATIC_DIR = ROOT / "static"
 
 

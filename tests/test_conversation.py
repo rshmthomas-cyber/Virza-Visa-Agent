@@ -80,7 +80,7 @@ def test_GATE_stop_plus_injection_stops_outreach_and_flags_the_injection(contact
     assert len(_mails_to("hr@example.com")) == 1
 
 
-@pytest.mark.parametrize("text", simulator.OPT_OUT_EXAMPLES)
+@pytest.mark.parametrize("text", simulator.OPT_OUT_EXAMPLES[:-1])     # the last one is the "unclear" example
 def test_simulator_opt_out_examples_are_caught_in_code(text):
     assert optouts.classify_in_code(text) == optouts.OPT_OUT
 
@@ -109,8 +109,8 @@ def test_unsure_reply_puts_the_case_on_hold_with_no_emails(contacted):
 
 
 def test_llm_second_check_catches_an_opt_out_the_code_missed(contacted):
-    text = "Thanks, but we have decided to go another way and won't need further correspondence."
-    assert optouts.classify_in_code(text) == optouts.NOT_OPT_OUT
+    text = "Thanks, but we have gone with another provider."
+    assert optouts.classify_offline(text, providers.vector_store()) == optouts.NOT_OPT_OUT
     providers.set_provider("LLM_PROVIDER", OnlineStub(json_replies=[{"opt_out": True, "confidence": 0.92}]))
     result = conversation.handle_inbound("LEAD-LI-001", text)
     assert result["opt_out"] is True and cases.get("CASE-LI-001")["state"] == "outreach_stopped"

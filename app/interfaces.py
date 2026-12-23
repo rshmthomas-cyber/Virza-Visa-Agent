@@ -97,3 +97,7 @@ class VectorStore(Protocol):
     def search_client_memory(self, client_id: str, query: str, k: int = 5) -> list[dict[str, Any]]:
         """client_id is mandatory: a missing or blank client_id raises MissingClientIdError."""
         ...
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed texts with the store's model, without storing them (offline opt-out check)."""
+        ...

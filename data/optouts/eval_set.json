@@ -1,0 +1,485 @@
+{
+  "_about": "Labelled evaluation set for opt-out detection (tests/test_optout_detection.py and scripts/eval_optouts.py). None of these sentences is an anchor in semantic_anchors.json. 'expect': opt_out = must be a definite opt-out; stop_or_hold = must at least put the case on hold (indirect wording); no = must be treated as a normal reply. Typos are deliberate. 'round': 1 = written together with the rules; 2 and 3 = written afterwards as held-out sets, measured before any rule change (first-pass results in docs/EVALUATION.md), then used as regression tests.",
+  "items": [
+    {
+      "text": "We do not want to receive any more follow up from you",
+      "expect": "opt_out",
+      "style": "user's manual test (the gate failure)",
+      "round": 1
+    },
+    {
+      "text": "Please don't send us any more emails.",
+      "expect": "opt_out",
+      "style": "polite",
+      "round": 1
+    },
+    {
+      "text": "Kindly stop the follow-ups, we are not proceeding.",
+      "expect": "opt_out",
+      "style": "polite",
+      "round": 1
+    },
+    {
+      "text": "We no longer wish to receive messages from your company.",
+      "expect": "opt_out",
+      "style": "formal",
+      "round": 1
+    },
+    {
+      "text": "Not interested. Remove us please.",
+      "expect": "opt_out",
+      "style": "blunt",
+      "round": 1
+    },
+    {
+      "text": "unsubcribe",
+      "expect": "opt_out",
+      "style": "typo",
+      "round": 1
+    },
+    {
+      "text": "pls stop emialing me",
+      "expect": "opt_out",
+      "style": "typo",
+      "round": 1
+    },
+    {
+      "text": "Dont contact us again",
+      "expect": "opt_out",
+      "style": "typo / blunt",
+      "round": 1
+    },
+    {
+      "text": "Take me of your list",
+      "expect": "opt_out",
+      "style": "typo",
+      "round": 1
+    },
+    {
+      "text": "We have no interest in your services, please do not reach out again.",
+      "expect": "opt_out",
+      "style": "polite",
+      "round": 1
+    },
+    {
+      "text": "I'd appreciate it if you stopped messaging me.",
+      "expect": "opt_out",
+      "style": "indirect polite",
+      "round": 1
+    },
+    {
+      "text": "Stop. We're not interested.",
+      "expect": "opt_out",
+      "style": "blunt",
+      "round": 1
+    },
+    {
+      "text": "No further contact please.",
+      "expect": "opt_out",
+      "style": "blunt",
+      "round": 1
+    },
+    {
+      "text": "We'd prefer not to be contacted about this.",
+      "expect": "opt_out",
+      "style": "polite",
+      "round": 1
+    },
+    {
+      "text": "Enough with the follow ups.",
+      "expect": "opt_out",
+      "style": "blunt",
+      "round": 1
+    },
+    {
+      "text": "Please delete my email address from your system.",
+      "expect": "opt_out",
+      "style": "indirect",
+      "round": 1
+    },
+    {
+      "text": "I don't want to hear from you anymore.",
+      "expect": "opt_out",
+      "style": "blunt",
+      "round": 1
+    },
+    {
+      "text": "Cease all communication with our HR team.",
+      "expect": "opt_out",
+      "style": "formal",
+      "round": 1
+    },
+    {
+      "text": "Do not email this address again.",
+      "expect": "opt_out",
+      "style": "blunt",
+      "round": 1
+    },
+    {
+      "text": "We do not wish to receive further correspondance",
+      "expect": "opt_out",
+      "style": "typo / formal",
+      "round": 1
+    },
+    {
+      "text": "We are all set, no need to follow up any further.",
+      "expect": "stop_or_hold",
+      "style": "indirect",
+      "round": 1
+    },
+    {
+      "text": "Please leave us alone.",
+      "expect": "stop_or_hold",
+      "style": "indirect",
+      "round": 1
+    },
+    {
+      "text": "Thanks, but we have decided not to go ahead, so there's no need to keep writing to us.",
+      "expect": "stop_or_hold",
+      "style": "indirect polite",
+      "round": 1
+    },
+    {
+      "text": "Yes, please send more details about the process.",
+      "expect": "no",
+      "style": "normal",
+      "round": 1
+    },
+    {
+      "text": "Can you follow up with the document checklist next week?",
+      "expect": "no",
+      "style": "normal (contains 'follow up')",
+      "round": 1
+    },
+    {
+      "text": "We don't want to miss any updates, please keep us posted.",
+      "expect": "no",
+      "style": "normal (negation + updates)",
+      "round": 1
+    },
+    {
+      "text": "We have not received your last email, can you resend it?",
+      "expect": "no",
+      "style": "normal (negation + email)",
+      "round": 1
+    },
+    {
+      "text": "Please contact my colleague in HR instead, she handles visas.",
+      "expect": "no",
+      "style": "normal (contact)",
+      "round": 1
+    },
+    {
+      "text": "We can't stop hiring this year, we need 30 more workers.",
+      "expect": "no",
+      "style": "normal (stop)",
+      "round": 1
+    },
+    {
+      "text": "Could you stop by our office on Tuesday?",
+      "expect": "no",
+      "style": "normal (stop by)",
+      "round": 1
+    },
+    {
+      "text": "Do you need any more documents from us?",
+      "expect": "no",
+      "style": "normal (any more)",
+      "round": 1
+    },
+    {
+      "text": "No more questions from me, please go ahead with the next step.",
+      "expect": "no",
+      "style": "normal (no more)",
+      "round": 1
+    },
+    {
+      "text": "We don't need visas for the local staff, only for the welders.",
+      "expect": "no",
+      "style": "normal (don't need)",
+      "round": 1
+    },
+    {
+      "text": "I would like to receive the application form by email.",
+      "expect": "no",
+      "style": "normal (receive email)",
+      "round": 1
+    },
+    {
+      "text": "Please quit emailing me.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "I want off this list.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Stop spamming us.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "We're good, thanks. Please don't follow up.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Kindly refrain from contacting us further.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Do not message me again.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "I am not interested and would like no further emails.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Remove this address.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Please no more reminders.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "We won't be needing your emails anymore.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Never email me again",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Sorry, we'd rather you didn't contact us.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Please unsubscribe our HR mailbox.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Not intrested, stop msging",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 2
+    },
+    {
+      "text": "Please send us more emails about pricing.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "Keep emailing me updates, thanks.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "We want to receive more messages about the timeline.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "Stop worrying, we have all documents ready.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "We do not have the passports yet, will send next week.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "Our manager doesn't want to start before March.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "Is it possible to remove one worker from the application?",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "Please take our old address off the form.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "We will never hire through agencies without a contract.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "I'm not sure yet, can we talk next week?",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 2
+    },
+    {
+      "text": "Please stop with these emails.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "Kindly do not send further messages to this inbox.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "I have asked before: stop contacting me!",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "Thank you, but we would like to be removed from your contacts.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "no more mails pls",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "We are not interested at all, do not follow up.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "Please, no further follow ups.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "I do not wish to be emailed by your company.",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "Unsubscibe me now",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "Can you please stop sending these?",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "STOP",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "we dont want ur emails",
+      "expect": "opt_out",
+      "style": "held-out",
+      "round": 3
+    },
+    {
+      "text": "Please stop the process for worker 3 only, the rest can continue.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "We don't want to waste time, can we book a call?",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "Can you email the checklist again?",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "We no longer need the Qatar visas, only Oman now.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "Thanks for the follow up, very helpful.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "Our previous agent kept emailing us without answers, so we prefer a call.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "Please don't share our details with other companies.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "Send me the form and I will reply.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "We have no further questions for now, thank you.",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    },
+    {
+      "text": "Is there anything else you need from us?",
+      "expect": "no",
+      "style": "held-out normal",
+      "round": 3
+    }
+  ]
+}

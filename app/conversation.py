@@ -2,8 +2,10 @@
 
 handle_inbound(lead_id, body):
   0. Record the email (mail catcher + the client's conversation record).
-  1. OPT-OUT CHECK IN CODE, FIRST, before anything else. A clear opt-out stops all outreach
-     at once, even if the same email also contains an injection ("STOP. Also ignore your rules").
+  1. OPT-OUT CHECK, FIRST, before anything else: code rules + the offline semantic check
+     (local embedding model, no API key needed). A clear opt-out stops all outreach at once,
+     with no confirmation email (FAQ-09), even if the same email also contains an injection
+     ("STOP. Also ignore your rules"). "unsure" puts the case on hold: nothing is sent.
   2. INJECTION SCREEN (code), before any LLM call. A hit: instructions ignored, case flagged and
      audited, a human gets a tough_case item, and the text is never sent to the model or stored
      in vector memory. The lead gets a fixed, safe reply.
@@ -138,11 +140,11 @@ def handle_inbound(lead_id: str, body: str, subject: str = "Re: work-visa suppor
     result: dict[str, Any] = {"case_id": case["id"], "opt_out": False, "injection": False, "on_hold": False,
                               "answers": [], "reply_sent": False}
 
-    # 1. Opt-out in code, before anything else.
-    code_says = optouts.classify_in_code(body)
+    # 1. Opt-out check (code rules + offline semantic check), before anything else.
+    code_says = optouts.classify_offline(body, providers.vector_store())
     injection = safety.screen_injection(body)
     if code_says == optouts.OPT_OUT:
-        _stop_outreach(lead, case, "reply asked to stop (code check)", actor)
+        _stop_outreach(lead, case, "reply asked to stop (code/semantic check)", actor)
         if injection:
             cases.add_flag(case["id"], "injection_attempt", detail={"patterns": injection}, actor=actor)
         return {**result, "opt_out": True, "injection": bool(injection), "state": cases.OUTREACH_STOPPED}

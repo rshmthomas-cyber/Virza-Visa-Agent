@@ -58,6 +58,10 @@ class ChromaStore:
         return self._client.get_or_create_collection(name=name, embedding_function=self._ef,
                                                      metadata={"hnsw:space": "cosine"})
 
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        """Embed texts with this store's embedding model (used by the offline opt-out check). Stores nothing."""
+        return [[float(x) for x in v] for v in self._ef(list(texts))]
+
     # ------------------------------------------------------------ Shared FAQ (no client data)
     def add_faq(self, items: list[dict[str, Any]], paraphrases: dict[str, list[str]] | None = None) -> int:
         """Upsert FAQ entries (safe to run on every start). Each question, and each extra wording of
