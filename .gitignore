@@ -4,6 +4,10 @@
 # Local environment and runtime data (SQLite, Chroma, encrypted documents, checkpoints)
 .venv/
 var/
+*.db
+*.sqlite
+*.sqlite3
+audit_archive/
 
 # Python
 __pycache__/
