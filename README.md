@@ -53,6 +53,14 @@ Options: `run.ps1 -Test` / `run.sh --test` runs the tests; `-SetupOnly` / `--set
 
 All tests run offline (FakeLLM, deterministic hash embedding, a temporary database per test).
 
+**Screenshots of every page** (headless browser, dev only): `python -m pip install -r requirements-dev.txt`, then
+`python -m scripts.ui_screenshots`. It starts a throwaway offline sandbox on port 8765, walks the guided demo with
+one window per role and saves full-page PNGs to `var/screenshots/`. It drives the installed Microsoft Edge
+(a signed browser), so no browser download is needed.
+
+**What the colours mean** (the same on every page): green = pass / verified / done · amber = needs a person ·
+red = fail / declined · grey = information. Who made something: Code grey, AI purple, Person blue.
+
 ## Project layout
 
 | Path | What it is |
@@ -78,7 +86,8 @@ All tests run offline (FakeLLM, deterministic hash embedding, a temporary databa
 | `app/signoff.py` | Whole-form sign-off: a LangGraph run that pauses until a reviewer clicks **Approve form** (survives a restart) |
 | `app/scheduling.py` | F10: booking gate (qualification approved + form signed off), 3 GST slots, idempotent booking, confirmation email, officer outcomes, read-only officer view |
 | `app/tracker.py` | F11: one timeline per case built from the audit log; per-case CSV export |
-| `app/demo_path.py` | Admin guided demo: reset, then run Example Corp step by step, pausing at each human step |
+| `app/demo_path.py` | Admin guided demo: reset, then run Example Corp step by step, pausing at each human step (one action at a time) |
+| `scripts/ui_screenshots.py` | Dev tool: headless-browser screenshots of every page while walking the guided demo |
 | `app/samples.py`, `data/rules/documents.json` | SAMPLE / SYNTHETIC documents (PDF with text layer + MRZ, PNG photo); checklist and thresholds |
 | `app/schema.sql`, `app/db.py` | SQLite schema and helpers |
 | `app/seed.py`, `data/seed/` | Synthetic personas: 21 mock LinkedIn profiles (one duplicate), 12 employers, 8 workers, 3 users |
@@ -102,7 +111,7 @@ Sign in as `reviewer`, open **Leads** and click, in order:
 
 Leads scoring below 30 show "skipped – low priority". A reviewer can still click **Override: send anyway**; the override is recorded in the audit log.
 
-Every email is on the **Mail catcher** page and every step is in the **Audit log**.
+Every email is on the **Mail** page and every step is in the **Audit log**.
 
 **Rerunning the demo:** sign in as `admin` and click **Reset demo data** in the header, then type `RESET`. This clears all leads, cases, emails, opt-outs and client memory and reseeds the sandbox. The old audit log is first saved to `var/audit_archive/`. Set `DEMO_RESET_ENABLED=false` in `.env` to turn this off.
 
@@ -153,24 +162,29 @@ Keen employer **Example Corp** (`LEAD-LI-001`) has two clean workers, for the en
 
 ## Try it (M6)
 
-**Guided demo (for the video).** Sign in as `admin` and open **Guided demo**. Click **Start guided demo (reset)** and type `RESET`. Example Corp is then taken through the steps that need no person: import, outreach, reply, documents, form. The demo stops at each human step and links to the page where you act:
+**Guided demo (for the video).** Use three browser windows, one per role (for example a normal window plus two private windows), signed in as `admin`, `reviewer` and `officer`. Only the reviewer can approve (D51); admin sees the Review page read-only.
 
-1. **Approve the qualification** on **Review**. Then go back to **Guided demo** and click **Run to the next human step**.
-2. **Approve form** on **Review** (whole-form sign-off). Click **Run to the next human step** again, and the employer (simulated) books slot 1.
-3. **Record the call outcome**: sign out and sign in as `officer`. The **Officer call** page shows the read-only summary and signed-off form. Record *completed*, *needs more info* or *no-show*.
+In the admin window open **Sandbox tools → Guided demo**, click **Start the guided demo (resets the sandbox)** and type `RESET`. Example Corp is taken through the steps that need no person: import, outreach, reply, documents, form. The demo stops at each human step and says which role must act:
+
+1. **Reviewer window:** **Approve** the qualification on **Review**. Then, in the admin window, click **Run to the next human step**.
+2. **Reviewer window:** **Approve form** on **Review** (whole-form sign-off). Admin clicks **Run to the next human step** again, and the employer (simulated) books slot 1.
+3. **Officer window:** on **Officer simulation**, open the case (read-only summary and signed-off form) and record *completed*, *needs more info* or *no-show*.
+
+One step runs at a time: a second click while a step is running gets "still running" instead of colliding with it. If a step fails, the page says which one and why; clicking again retries it.
 
 **What to look at along the way:**
 - **Booking gate.** Before approval and sign-off, the case's Overview tab lists what is missing and shows no Book buttons. A direct call to the booking API answers 409 "Booking refused: …", and the refusal is in the audit log.
 - **The slots.** Three working-hours slots, labelled *Gulf Standard Time (GST, UTC+4)*. Booking one emails a confirmation with a sandbox video link (`.test`). Booking twice returns the same call.
 - **The officer's access.** The officer (MOCK-VO-001, SIMULATION) sees only the officer page. Every other page and every document file returns 403.
-- **Tracker** (link on each Leads row). The timeline runs from discovery to the officer call. Each step shows time, who (code / AI / person / employer), what happened and a link to the evidence. **Check the hash chain** re-verifies the whole audit log. **Export this case (CSV)** downloads the case's entries.
+- **Case page.** A progress stepper (Contacted → Qualified → Approved → Documents → Form approved → Call booked → Call done) with "Next: *who* must *do what*".
+- **Tracker** (under **More** on each Leads row, or the case page). The timeline runs from discovery to the officer call. Each step shows time, who (code / AI / person / employer), what happened and a link to the evidence. **Check the hash chain** re-verifies the whole audit log. **Export this case (CSV)** downloads the case's entries.
 
 **How to demo a restart.** Start the app with `run.ps1`, then stop the server (Ctrl+C) while a case waits at any pause point:
 - the qualification review;
 - the form sign-off;
 - the slot booking.
 
-Start it again with `run.ps1`. The item is still on **Review**, or the slots are still on the case's Overview, and clicking **Approve** / **Book** continues from where it stopped. No email is sent twice (check **Mail catcher**). The automated version is `tests/test_officer_call.py::test_restart_mid_case_resumes_at_every_pause_point_without_duplicate_email`.
+Start it again with `run.ps1`. The item is still on **Review**, or the slots are still on the case's Overview, and clicking **Approve** / **Book** continues from where it stopped. No email is sent twice (check **Mail**). The automated version is `tests/test_officer_call.py::test_restart_mid_case_resumes_at_every_pause_point_without_duplicate_email`.
 
 ## Who wrote this? (provable authorship)
 

@@ -30,6 +30,22 @@ class ReviewError(ValueError):
     """Unknown item, already decided, or a decision that does not fit the item."""
 
 
+class NotAllowed(ReviewError):
+    """D51: only the reviewer role decides review items. Admin (and officer) are refused, audited."""
+
+
+DECIDER_ROLE = "reviewer"
+
+
+def check_decider(actor: str, item_id: str = "", case_id: str = "") -> None:
+    """Refuse a signed-in user whose role is not reviewer. Code actors (agent, tests) are not users."""
+    user = db.q1("SELECT role FROM users WHERE id=?", (actor,))
+    if user is not None and user["role"] != DECIDER_ROLE:
+        audit.record(actor, "decision_refused", case_id=case_id,
+                     detail={"item": item_id, "role": user["role"], "why": "only a reviewer can decide review items"})
+        raise NotAllowed(f"only a reviewer can approve, reject or sign off; {user['role']} is read-only here")
+
+
 def open_item(case_id: str, kind: str, payload: dict[str, Any], actor: str = "agent", thread_id: str | None = None) -> str:
     with db.tx() as c:
         n = c.execute("SELECT COUNT(*) AS n FROM review_items").fetchone()["n"] + 1
@@ -43,7 +59,29 @@ def open_item(case_id: str, kind: str, payload: dict[str, Any], actor: str = "ag
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     r["payload"] = db.loads(r["payload"], {})
     r["decisions"] = available_decisions(r["kind"], r["payload"])
+    r["summary"] = summary(r["kind"], r["payload"])
     return r
+
+
+def summary(kind: str, p: dict[str, Any]) -> str:
+    """One plain-English sentence for a review item (the UI shows the JSON only under Technical detail)."""
+    if kind == "qualification":
+        if p.get("verify_facts"):
+            return (f"Verify the AI-extracted {', '.join(p['verify_facts'])} before the rule decides "
+                    f"(score {p.get('score')}/100).")
+        return f"Qualified in code with {p.get('score')}/100 ({p.get('outcome')}): approve before any visa work starts."
+    if kind == "form_approval":
+        return (f"The visa form is complete ({p.get('fields')} fields, {p.get('workers')} worker(s)): "
+                "sign it off before anything goes to the officer.")
+    if kind == "possible_opt_out":
+        return f"Held for review: {str(p.get('why') or 'the reply may be an opt-out').rstrip('.')}. No email goes out until you decide."
+    if kind == "handover":
+        qs = p.get("questions") or []
+        return f"The agent could not answer {len(qs)} question(s) safely; a person should reply." if qs else \
+            "The agent handed this conversation to a person."
+    if kind == "tough_case":
+        return f"Tough case: {str(p.get('reason') or 'needs a person').rstrip('.')}. The instructions were ignored."
+    return kind.replace("_", " ").capitalize() + "."
 
 
 def available_decisions(kind: str, payload: dict[str, Any]) -> list[str]:
@@ -97,6 +135,7 @@ def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[
         raise ReviewError("no such review item")
     if item["status"] != "pending":
         raise ReviewError(f"{item_id} was already decided ({item['decision']} by {item['decided_by']})")
+    check_decider(actor, item_id, item["case_id"])
     allowed = DECISIONS.get(item["kind"], {})
     if decision not in allowed:
         raise ReviewError(f"'{decision}' is not a decision for a {item['kind']} item (use {', '.join(allowed)})")

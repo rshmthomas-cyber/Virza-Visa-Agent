@@ -22,7 +22,7 @@ from typing import Any
 from . import audit, db
 
 PHASES = [  # (phase, actions or action prefixes)
-    ("Discovery", ("lead_imported", "case_created", "lead_override")),
+    ("Discovery", ("lead_imported", "case_created", "lead_override", "lead_duplicate")),
     ("Outreach", ("email_queued:outreach", "email_queued:follow_up", "email_sent:outreach", "email_sent:follow_up",
                   "opt_out", "email_blocked")),
     ("Conversation", ("email_received", "inbound_handled", "questions_answered", "injection", "email_queued:reply",
@@ -30,6 +30,7 @@ PHASES = [  # (phase, actions or action prefixes)
     ("Qualification", ("qualification", "facts")),
     ("Human review", ("review_", "flag")),
     ("Documents", ("document", "employer_sent_documents", "email_queued:documents_request", "email_sent:documents_request",
+                   "email_queued:next_steps", "email_sent:next_steps",
                    "documents_requested_by_email", "officer_request_received")),
     ("Form", ("form_",)),
     ("Officer call", ("call_", "slot_", "booking_", "officer_", "email_queued:call", "email_sent:call",
@@ -66,6 +67,49 @@ TEXT = {
     "officer_outcome": "Officer (SIMULATION) recorded the call: {outcome}",
     "officer_viewed_case": "Officer opened the signed-off case summary",
     "officer_request_received": "What the officer asked for was recorded as received",
+    # Audit-log page (UI clarity pass): every other action also gets one plain sentence.
+    "login": "Signed in ({role})",
+    "login_failed": "Sign-in failed (wrong password)",
+    "logout": "Signed out",
+    "access_denied": "Refused: this role may not do that ({path})",
+    "decision_refused": "Refused: only a reviewer can decide review items ({role} is read-only)",
+    "seed": "Sandbox seeded with synthetic employers, workers and FAQ",
+    "demo_reset": "Demo data reset; the old audit log was archived ({archived_audit_to})",
+    "demo_started": "Guided demo started",
+    "demo_step": "Guided demo ran a step: {step}",
+    "demo_step_failed": "Guided demo step failed: {step} ({error})",
+    "lead_import_finished": "Leads imported: {imported} new, {duplicates} duplicate(s) skipped",
+    "lead_import_failed": "Lead import failed",
+    "lead_duplicate_skipped": "Duplicate profile skipped ({profile_id})",
+    "outreach_skipped_low_score": "Outreach skipped for low-priority leads (score below {min_score})",
+    "outreach_override_low_priority": "A person sent outreach to a low-priority lead anyway (override)",
+    "email_blocked_opt_out": "Email NOT sent: the employer opted out",
+    "email_blocked_on_hold": "Email NOT sent: the case is on hold for a reviewer",
+    "opt_out_recorded": "Opt-out recorded: all outreach to this employer stopped",
+    "injection_ignored": "Instructions inside the employer's email were ignored",
+    "llm_reply_rejected_by_guard": "An AI draft was rejected by the output guard; a safe template was used",
+    "output_guard": "Output guard blocked an email",
+    "review_edit_rescored": "Reviewer edited the facts; re-scored in code: {score}/100, {outcome}",
+    "document_values_viewed": "Extracted document values viewed (decrypted)",
+    "slot_offer_refused": "Call slots NOT offered: {why}",
+    "audit_exported": "Audit log exported as CSV",
+    "audit_verified": "Hash chain checked: {valid}",
+}
+
+QUEUE_TEXT = {  # review_queued:<kind>
+    "qualification": "Put in the reviewer queue: approve the qualification",
+    "form_approval": "Put in the reviewer queue: sign off the whole form",
+    "possible_opt_out": "Held for review: the reply may be an opt-out",
+    "handover": "Handed to a person: a question the agent could not answer",
+    "tough_case": "Tough case for a person",
+    "verify_fact": "Held for review: an AI-extracted fact must be verified",
+}
+FLAG_TEXT = {
+    "possible_opt_out": "Case on hold: the reply may be an opt-out",
+    "injection_attempt": "Case flagged: someone tried to give the agent instructions",
+    "output_guard_blocked": "Case flagged: the output guard blocked an email",
+    "email_delivery_failed": "Case flagged: an email could not be delivered",
+    "document_injection": "Case flagged: a document contained instructions",
 }
 
 EVIDENCE = [  # (action prefix, link template)
@@ -111,22 +155,48 @@ def _phase(action: str, kind: str) -> str:
             return phase
     if action.startswith("state:"):
         return "Case state"
+    if action.startswith("demo_"):
+        return "Guided demo"
     return "Other"
+
+
+# Not "key steps": views, and the queued half of every queued -> delivered pair. The tracker shows key
+# steps by default; "Show every audit entry" shows all (the audit log itself is never filtered).
+NOT_KEY = ("form_viewed", "document_viewed", "document_values_viewed", "officer_viewed_case", "email_queued",
+           "demo_step", "audit_exported", "audit_verified")
+PRETTY = ("type", "kind", "outcome", "decision", "status", "step")
 
 
 def _what(action: str, d: dict[str, Any], kind: str) -> str:
     if action.startswith("state:"):
-        return f"Case moved to '{action.split(':', 1)[1]}'"
+        return f"Case moved to '{action.split(':', 1)[1].replace('_', ' ')}'"
     if action.startswith("flag:"):
-        return f"Case flagged: {action.split(':', 1)[1]}"
+        flag = action.split(':', 1)[1]
+        return FLAG_TEXT.get(flag, f"Case flagged: {flag.replace('_', ' ')}")
+    if action.startswith("flag_cleared:"):
+        return f"Flag cleared by a person: {action.split(':', 1)[1].replace('_', ' ')}"
+    if action.startswith("review_queued:"):
+        k = action.split(":", 1)[1]
+        return QUEUE_TEXT.get(k, f"Put in the reviewer queue ({k.replace('_', ' ')})")
     template = TEXT.get(action)
     if not template:
         return action.replace("_", " ")
-    values = {**{k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items()}, "kind": kind or "email"}
+    values = {k: (", ".join(map(str, v)) if isinstance(v, list) else v) for k, v in d.items()}
+    values["kind"] = kind or "email"
+    for k in PRETTY:                                     # offer_letter -> offer letter, next_steps -> next steps
+        if isinstance(values.get(k), str):
+            values[k] = values[k].replace("_", " ")
     try:
         return template.format(**values)
     except (KeyError, IndexError, ValueError):
         return template.split(":")[0].split("(")[0].strip()
+
+
+def describe(entry: dict[str, Any]) -> dict[str, str]:
+    """One plain-English sentence and the 'who' for any audit entry (Audit log page, tracker)."""
+    d = _detail(entry)
+    kind = _kind(entry, d)
+    return {"what": _what(entry["action"], d, kind), "who": who(entry, d)}
 
 
 def _evidence(action: str, case_id: str) -> str:
@@ -143,7 +213,8 @@ def timeline(case_id: str) -> list[dict[str, Any]]:
         kind = _kind(e, d)
         steps.append({"id": e["id"], "time": e["ts"], "phase": _phase(e["action"], kind), "who": who(e, d),
                       "actor": e["actor"], "action": e["action"], "what": _what(e["action"], d, kind),
-                      "evidence": _evidence(e["action"], case_id), "hash": e["hash"][:12]})
+                      "evidence": _evidence(e["action"], case_id), "hash": e["hash"][:12],
+                      "key": not e["action"].startswith(NOT_KEY)})
     return steps
 
 
@@ -151,7 +222,7 @@ def summary(case_id: str) -> dict[str, Any]:
     steps = timeline(case_id)
     phases = []
     for s in steps:
-        if s["phase"] not in ("Case state", "Other") and s["phase"] not in phases:
+        if s["phase"] not in ("Case state", "Other", "Guided demo") and s["phase"] not in phases:
             phases.append(s["phase"])
     row = db.q1("SELECT c.state, c.flags, l.company, l.id AS lead_id FROM cases c JOIN leads l ON l.id = c.lead_id "
                 "WHERE c.id=?", (case_id,))

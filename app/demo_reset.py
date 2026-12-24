@@ -12,10 +12,16 @@ What it does, in order:
 Only allowed when DEMO_RESET_ENABLED=true (the default in this sandbox) and only for the admin
 role; the API also requires the confirmation word RESET. Later milestones add their own data
 (e.g. LangGraph checkpoints, encrypted document files) to this list.
+
+One at a time: a reset and every guided-demo action take the same lock (`exclusive()`). A second
+click while one is still running is refused at once (Busy -> HTTP 409) instead of wiping the
+data under a request that is half-way through an employer reply (the M6 guided-demo 500).
 """
 from __future__ import annotations
 
 import shutil
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -32,11 +38,35 @@ class ResetDisabled(Exception):
     pass
 
 
+class Busy(RuntimeError):
+    """A reset or a guided-demo step is already running."""
+
+
+_busy = threading.Lock()
+
+
+@contextmanager
+def exclusive():
+    """Run a reset / guided-demo action alone. Never waits: a second caller gets Busy at once."""
+    if not _busy.acquire(blocking=False):
+        raise Busy("A reset or guided-demo step is still running. Wait for it to finish, then try again.")
+    try:
+        yield
+    finally:
+        _busy.release()
+
+
 def enabled() -> bool:
     return config.env("DEMO_RESET_ENABLED", "true").strip().lower() == "true"
 
 
 def reset_demo(actor: str) -> dict[str, Any]:
+    with exclusive():
+        return reset_unlocked(actor)
+
+
+def reset_unlocked(actor: str) -> dict[str, Any]:
+    """The reset itself. Callers hold `exclusive()` (reset_demo, or the guided demo's start)."""
     if not enabled():
         raise ResetDisabled("Demo reset is disabled (DEMO_RESET_ENABLED is not true)")
 

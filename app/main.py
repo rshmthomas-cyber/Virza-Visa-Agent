@@ -100,7 +100,9 @@ def api_providers(user: dict = Depends(auth.require_role("admin"))) -> dict[str,
 @app.get("/api/audit")
 def api_audit(case_id: str | None = None, limit: int = 200,
               user: dict = Depends(auth.require_role("reviewer", "admin"))) -> list[dict[str, Any]]:
-    return audit.entries(case_id=case_id, limit=min(limit, 1000))
+    # Each entry also carries one plain-English sentence ("what") and who did it; the raw JSON stays
+    # in "detail" for the Technical detail expander.
+    return [{**e, **tracker.describe(e)} for e in audit.entries(case_id=case_id, limit=min(limit, 1000))]
 
 
 @app.get("/api/audit/verify")
@@ -127,6 +129,7 @@ def api_mail(employer_id: str | None = None,
 
 # ---------------------------------------------------------------- F1 lead intake
 STAFF = ("reviewer", "admin")
+DECIDERS = ("reviewer",)        # D51: approve / reject / sign off / override a check / confirm a field
 
 
 @app.post("/api/leads/import")
@@ -232,15 +235,18 @@ def _with_case(item: dict[str, Any]) -> dict[str, Any]:
 @app.get("/api/review")
 def api_review(user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
     """The reviewer queue: pending items (with their case) and recent decisions."""
-    return {"pending": [_with_case(i) for i in review.pending()], "decided": [_with_case(i) for i in review.decided()]}
+    return {"pending": [_with_case(i) for i in review.pending()], "decided": [_with_case(i) for i in review.decided()],
+            "can_decide": user["role"] in DECIDERS}
 
 
 @app.post("/api/review/{item_id}/decide")
 def api_review_decide(item_id: str, body: DecisionBody,
-                      user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+                      user: dict = Depends(auth.require_role(*DECIDERS))) -> dict[str, Any]:
     try:
         return review.decide(item_id, body.decision, actor=user["id"], note=body.note, facts=body.facts,
                              confirm=body.confirm)
+    except review.NotAllowed as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
     except review.ReviewError as e:
         raise HTTPException(status_code=409 if "already decided" in str(e) else 400, detail=str(e)) from None
 
@@ -276,9 +282,12 @@ def _case_or_404(case_id: str) -> dict[str, Any]:
 
 @app.get("/api/cases")
 def api_cases(user: dict = Depends(auth.require_role(*STAFF))) -> list[dict[str, Any]]:
-    """Cases for the case page selector (state and company only)."""
-    return db.q("SELECT c.id, c.state, l.company, l.id AS lead_id FROM cases c JOIN leads l ON l.id = c.lead_id "
-                "ORDER BY c.id")
+    """Cases for the case page selector: state, company, flags (holds) and the plain status label."""
+    rows = db.q("SELECT c.id, c.state, c.flags, l.company, l.id AS lead_id, l.score, "
+                "(o.email_norm IS NOT NULL) AS opted_out FROM cases c JOIN leads l ON l.id = c.lead_id "
+                "LEFT JOIN opt_outs o ON o.email_norm = l.email_norm ORDER BY c.id")
+    return [{**r, "opted_out": bool(r["opted_out"]), "flags": db.loads(r["flags"], []),
+             "status_label": leads.status_label({**r, "opted_out": bool(r["opted_out"])})} for r in rows]
 
 
 @app.get("/api/cases/{case_id}/documents")
@@ -331,7 +340,7 @@ class ResolveBody(BaseModel):
 
 
 @app.post("/api/cases/{case_id}/documents/resolve")
-def api_resolve_check(case_id: str, body: ResolveBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+def api_resolve_check(case_id: str, body: ResolveBody, user: dict = Depends(auth.require_role(*DECIDERS))) -> dict[str, Any]:
     _case_or_404(case_id)
     try:
         return documents.resolve(case_id, body.check, body.result, user["id"], note=body.note,
@@ -375,7 +384,7 @@ class FieldBody(BaseModel):
 
 
 @app.post("/api/cases/{case_id}/form/fields")
-def api_form_field(case_id: str, body: FieldBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+def api_form_field(case_id: str, body: FieldBody, user: dict = Depends(auth.require_role(*DECIDERS))) -> dict[str, Any]:
     _case_or_404(case_id)
     try:
         if body.action == "confirm":
@@ -403,9 +412,12 @@ def api_form_complete(case_id: str, user: dict = Depends(auth.require_role(*STAF
 def api_booking(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
     _case_or_404(case_id)
     slots = scheduling.offered(case_id)
+    call = scheduling.active_call(case_id)
+    calls = [{**c, "label": scheduling.slot_label(c["slot"])}
+             for c in db.q("SELECT * FROM officer_calls WHERE case_id=? ORDER BY round", (case_id,))]
     return {"gate": scheduling.gate(case_id), "slots": [{"slot": x, "label": scheduling.slot_label(x)} for x in slots],
-            "timezone": scheduling.TZ_LABEL, "call": scheduling.active_call(case_id),
-            "open_requests": scheduling.open_requests(case_id)}
+            "timezone": scheduling.TZ_LABEL, "call": {**call, "label": scheduling.slot_label(call["slot"])} if call else None,
+            "calls": calls, "open_requests": scheduling.open_requests(case_id)}
 
 
 class BookBody(BaseModel):
@@ -516,6 +528,8 @@ def api_demo_reset(body: ResetBody, user: dict = Depends(auth.require_role("admi
         raise HTTPException(status_code=400, detail=f'Type {demo_reset.CONFIRM_WORD} to confirm')
     try:
         return demo_reset.reset_demo(actor=user["id"])
+    except demo_reset.Busy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
     except demo_reset.ResetDisabled as e:
         raise HTTPException(status_code=403, detail=str(e)) from None
 
@@ -539,10 +553,15 @@ def api_demo_start(body: ResetBody, user: dict = Depends(auth.require_role("admi
         raise HTTPException(status_code=400, detail='Type RESET to confirm')
     try:
         return demo_path.start(user["id"])
+    except demo_reset.Busy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
     except demo_reset.ResetDisabled as e:
         raise HTTPException(status_code=403, detail=str(e)) from None
 
 
 @app.post("/api/admin/demo/next")
 def api_demo_next(user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
-    return demo_path.advance(user["id"])
+    try:
+        return demo_path.advance(user["id"])
+    except demo_reset.Busy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None

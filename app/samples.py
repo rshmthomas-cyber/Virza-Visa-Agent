@@ -6,7 +6,10 @@ Everything here is fictional and clearly marked:
 - every photo is a drawn silhouette with "SAMPLE" written across it (no real face);
 - nationality "UTO" is the ICAO specimen code, and passport numbers start with "SMP".
 The passport has an MRZ with correct check digits (app/mrz.py), so the code checks have something
-real to verify. Files are built in memory with the standard library only (a minimal PDF writer
+real to verify. It is drawn as a specimen data page (D52): photo placeholder box, labelled fields, the
+two MRZ lines at the bottom (the very lines the check reads from the text layer), a big SPECIMEN /
+SYNTHETIC watermark and issuing state UTO. The offer letter has a simple letterhead stamped SAMPLE.
+Each "Label: value" stays on one text line so the code that reads the documents is unchanged. Files are built in memory with the standard library only (a minimal PDF writer
 with a real text layer, and a PNG writer), so no image library is needed.
 
 document_set(worker) returns the files the employer "sends" for that worker. The variations
@@ -33,14 +36,19 @@ def _esc(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def pdf(lines: list[tuple[float, float, int, str, str]], watermark: bool = True, footer: bool = True) -> bytes:
-    """One A4 page. lines: (x, y, size, font "F1" Helvetica | "F2" Courier, text). Text is a real text
-    layer, so it can be read back without OCR."""
-    ops = []
-    if watermark:
+def pdf(lines: list[tuple], watermark: bool = True, footer: bool = True, graphics: list[str] | None = None,
+        overlay: list[str] | None = None) -> bytes:
+    """One A4 page. lines: (x, y, size, font, text) or (x, y, size, font, text, "r g b"); fonts "F1" Helvetica,
+    "F2" Courier, "F3" Helvetica-Bold. Text is a real text layer, so it can be read back without OCR.
+    graphics: raw PDF drawing operators painted first (boxes, bands); overlay: painted last (watermark)."""
+    ops = list(graphics or [])
+    if watermark and overlay is None:
         ops.append("q 0.85 g BT /F1 64 Tf 0.707 0.707 -0.707 0.707 130 260 Tm (SAMPLE / SYNTHETIC) Tj ET Q")
-    for x, y, size, font, text in lines:
-        ops.append(f"BT /{font} {size} Tf {x} {y} Td ({_esc(text)}) Tj ET")
+    for line in lines:
+        x, y, size, font, text = line[:5]
+        color = f"{line[5]} rg " if len(line) > 5 else ""
+        ops.append(f"BT {color}/{font} {size} Tf {x} {y} Td ({_esc(text)}) Tj ET")
+    ops.extend(overlay or [])
     if footer:                                   # off only in tests that need a page with no text at all
         ops.append(f"BT /F1 8 Tf 40 30 Td ({_esc(FOOTER)}) Tj ET")
     stream = "\n".join(ops).encode("latin-1", "replace")
@@ -48,10 +56,12 @@ def pdf(lines: list[tuple[float, float, int, str, str]], watermark: bool = True,
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R "
-        b"/Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>",
+        b"/Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> /ExtGState << /GS1 8 0 R >> >> >>",
         b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
+        b"<< /Type /ExtGState /ca 0.22 /CA 0.22 >>",          # see-through ink for the watermark
     ]
     out, offsets = bytearray(b"%PDF-1.4\n%SAMPLE\n"), []
     for n, body in enumerate(objects, start=1):
@@ -123,32 +133,99 @@ def _split(full_name: str) -> tuple[str, str]:
     return surname or given, given if surname else ""
 
 
+# Drawing helpers (PDF operators). Colours are "r g b" in 0..1.
+NAVY, INK, GREY, PAPER = "0.08 0.17 0.27", "0.08 0.11 0.16", "0.40 0.45 0.52", "0.93 0.96 0.95"
+
+
+def _box(x: float, y: float, w: float, h: float, fill: str | None = None, stroke: str | None = "0.55 0.60 0.66") -> str:
+    ops = []
+    if fill:
+        ops.append(f"{fill} rg {x} {y} {w} {h} re f")
+    if stroke:
+        ops.append(f"0.8 w {stroke} RG {x} {y} {w} {h} re S")
+    return "q " + " ".join(ops) + " Q"
+
+
+def _circle(cx: float, cy: float, r: float, fill: str) -> str:
+    k = 0.5523 * r                                                   # Bezier approximation of a circle
+    return (f"q {fill} rg {cx + r} {cy} m {cx + r} {cy + k} {cx + k} {cy + r} {cx} {cy + r} c "
+            f"{cx - k} {cy + r} {cx - r} {cy + k} {cx - r} {cy} c {cx - r} {cy - k} {cx - k} {cy - r} {cx} {cy - r} c "
+            f"{cx + k} {cy - r} {cx + r} {cy - k} {cx + r} {cy} c f Q")
+
+
+def _labelled_line(x: float, y: float, label: str, value: str, size: int = 11) -> str:
+    """'Label: value' on ONE text line (small grey label, bold value) so the code can still read it."""
+    return (f"BT {GREY} rg /F1 7.5 Tf {x} {y} Td ({_esc(label)}:) Tj "
+            f"{INK} rg /F3 {size} Tf ( {_esc(value)}) Tj ET")
+
+
+def _watermark(words: list[tuple[str, int, float, float]]) -> list[str]:
+    return [f"q /GS1 gs 0.75 0.10 0.10 rg BT /F3 {size} Tf 0.866 0.5 -0.5 0.866 {x} {y} Tm ({_esc(t)}) Tj ET Q"
+            for t, size, x, y in words]
+
+
 def passport(worker: dict[str, Any], *, document_number: str | None = None, mrz_lines: list[str] | None = None) -> bytes:
+    """A specimen passport data page. Obviously fake: SPECIMEN watermark, UTO, drawn placeholder photo."""
     surname, given = _split(worker["full_name"])
-    lines = mrz_lines or mrz.build_td3(surname, given, document_number or worker["passport_number"], worker["nationality"],
+    number = document_number or worker["passport_number"]
+    lines = mrz_lines or mrz.build_td3(surname, given, number, worker["nationality"],
                                        worker["date_of_birth"], "X", worker["passport_expiry"])
-    return _page("PASSPORT (SAMPLE)", [
-        "Type: P    Issuing state: UTO (specimen)",
-        f"Surname: {surname.upper()}",
-        f"Given names: {given.upper()}",
-        f"Passport No: {document_number or worker['passport_number']}",
-        f"Nationality: {worker['nationality']}",
-        f"Date of birth: {worker['date_of_birth']}",
-        f"Date of expiry: {worker['passport_expiry']}",
-    ], lines)
+    top, left, width, height = 800, 40, 515, 400
+    g = [_box(left, top - height, width, height, fill=PAPER),                         # the data page
+         _box(left, top - 44, width, 44, fill=NAVY, stroke=None),                     # header band
+         _box(left + 12, top - height + 12, width - 24, 74, fill="1 1 1"),            # machine-readable zone
+         _box(60, 520, 130, 170, fill="0.86 0.89 0.93"),                              # photo placeholder
+         _circle(125, 630, 30, "0.66 0.71 0.78"),
+         f"q 0.66 0.71 0.78 rg 75 530 m 78 575 95 595 125 597 c 155 595 172 575 175 530 c f Q"]
+    t = [(left + 14, top - 28, 15, "F3", "UTOPIA (SPECIMEN STATE)  -  PASSPORT / PASSEPORT", "1 1 1"),
+         (left + 440, top - 28, 15, "F3", "UTO", "1 1 1"),
+         (left + 14, top - 60, 8, "F1", "SAMPLE / SYNTHETIC - fictional data for a software demo", GREY),
+         (82, 538, 9, "F3", "PHOTO - SAMPLE", "0.70 0.12 0.12")]
+    fields = [("Type", "P"), ("Issuing state", "UTO (specimen)"), ("Passport No", number),
+              ("Surname", surname.upper()), ("Given names", given.upper()), ("Nationality", worker["nationality"]),
+              ("Date of birth", worker["date_of_birth"]), ("Sex", "X"), ("Date of expiry", worker["passport_expiry"]),
+              ("Authority", "Specimen Passport Office (fictional)")]
+    fy = 690
+    for label, value in fields:
+        g.append(_labelled_line(215, fy, label, value))
+        fy -= 18
+    for n, line in enumerate(lines):                                                  # the MRZ the check reads
+        t.append((58, 462 - 26 * n, 14, "F2", line, INK))
+    t += [(40, 372, 9, "F1", "What this is: a SPECIMEN passport page generated by software for a demo. It is not a document of any country.", GREY),
+          (40, 360, 9, "F1", "Issuing state UTO is the ICAO code reserved for specimens. The two lines at the bottom of the page are the", GREY),
+          (40, 348, 9, "F1", "machine-readable zone (MRZ): the agent checks its check digits, the expiry date and the name against it.", GREY)]
+    overlay = _watermark([("SPECIMEN", 92, 120, 470), ("SAMPLE / SYNTHETIC", 40, 150, 120)])
+    return pdf(t, graphics=g, overlay=overlay)
 
 
 def offer_letter(worker: dict[str, Any], employer: dict[str, Any], *, name: str | None = None,
                  extra: list[str] | None = None) -> bytes:
-    return _page("OFFER OF EMPLOYMENT (SAMPLE)", [
-        f"Employer: {employer['company']}",
-        f"Employee name: {name or worker['full_name']}",
-        f"Date of birth: {worker['date_of_birth']}",
-        f"Position: {worker['occupation']}",
-        "Monthly salary: 0000 (sample value)",
-        "Signed: Test HR Manager (fictional)",
-        *(extra or []),
-    ])
+    """A one-page offer letter on a simple letterhead stamped SAMPLE. The labelled lines are what the code reads."""
+    g = [_box(0, 772, 595, 70, fill=NAVY, stroke=None),                                # letterhead band
+         _box(452, 790, 110, 36, fill="1 1 1", stroke="0.75 0.10 0.10"),               # SAMPLE stamp
+         f"q 0.8 w 0.55 0.60 0.66 RG 40 210 m 240 210 l S Q"]                           # signature line
+    t = [(40, 810, 20, "F3", employer["company"], "1 1 1"),
+         (40, 790, 9, "F1", "1 Example Street, Sample City (fictional address)  -  hr@example.test", "0.85 0.89 0.94"),
+         (468, 803, 16, "F3", "SAMPLE", "0.75 0.10 0.10"),
+         (40, 740, 18, "F3", "OFFER OF EMPLOYMENT (SAMPLE)", INK),
+         (40, 722, 8, "F1", "SAMPLE / SYNTHETIC - fictional data for a software demo", GREY),
+         (40, 690, 10, "F1", "Dear candidate,", INK),
+         (40, 672, 10, "F1", "We are pleased to offer you the position below. This letter is a SAMPLE made for a software demo.", INK)]
+    g_fields = [("Employer", employer["company"]), ("Employee name", name or worker["full_name"]),
+                ("Date of birth", worker["date_of_birth"]), ("Position", worker["occupation"]),
+                ("Monthly salary", "0000 (sample value)")]
+    y = 630
+    for label, value in g_fields:
+        g.append(_labelled_line(40, y, label, value))
+        y -= 22
+    y -= 6
+    for text in extra or []:                                                           # tests: extra body lines
+        t.append((40, y, 10, "F1", text, INK))
+        y -= 18
+    t += [(40, 216, 10, "F1", "Signed: Test HR Manager (fictional)", INK),
+          (40, 196, 8, "F1", "Signature placeholder - no real signature", GREY)]
+    overlay = _watermark([("SAMPLE", 110, 150, 330)])
+    return pdf(t, graphics=g, overlay=overlay)
 
 
 def qualifications(worker: dict[str, Any], *, name: str | None = None) -> bytes:

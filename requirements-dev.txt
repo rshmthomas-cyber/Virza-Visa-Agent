@@ -1,0 +1,3 @@
+# Dev-only tools (not needed to run the app or the tests).
+# Headless screenshots of every page: python -m scripts.ui_screenshots (drives the installed Microsoft Edge).
+playwright==1.66.1

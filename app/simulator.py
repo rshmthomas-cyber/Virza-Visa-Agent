@@ -106,12 +106,17 @@ def next_scripted_text(lead: dict[str, Any]) -> str:
     return turns[min(next_turn_number(lead), len(turns) - 1)]
 
 
-def reply(lead_id: str, action: str = "script", text: str | None = None, actor: str = "simulator") -> dict[str, Any]:
-    """Send one simulated reply from the lead. action: script | opt_out | injection | guarantee | custom."""
+def reply(lead_id: str, action: str = "script", text: str | None = None, actor: str = "simulator",
+          turn: int | None = None) -> dict[str, Any]:
+    """Send one simulated reply from the lead. action: script | opt_out | injection | guarantee | custom.
+    turn: send that scripted turn (0 = the first, which carries the facts) instead of "the next one"."""
     lead = leads.get(lead_id)
     if lead is None:
         raise KeyError(lead_id)
-    if action == "script":
+    if action == "script" and turn is not None:
+        turns = scripted_turns(persona_for(lead))
+        body = turns[min(max(turn, 0), len(turns) - 1)]
+    elif action == "script":
         body = next_scripted_text(lead)
     elif action == "opt_out":
         body = text or OPT_OUT_EXAMPLES[0]

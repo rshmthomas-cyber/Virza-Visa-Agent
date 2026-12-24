@@ -8,6 +8,16 @@ Nothing here approves anything: those three steps are only done by a person in t
 
 The progress is read from the case itself each time (no separate state), so the demo also survives
 a server restart.
+
+Robustness (fix after the M6 browser test, D50):
+- One action at a time: start/advance hold demo_reset.exclusive(). A double click gets "still
+  running" (409) instead of a reset wiping the data under a half-finished step (that was the 500).
+- The reply step always sends the employer's FIRST scripted turn (the one with the facts). Before,
+  it sent "the next turn", so after a half-finished reply the demo sent turn 2 or 3, which has no
+  facts (turn 3 even reads like an opt-out), and the case stayed in outreach_sent / follow_up_1.
+- A step that fails is audited (demo_step_failed) and reported as a message, never a 500.
+- A hold (possible opt-out) is shown as a human step for the reviewer, not a silent stall.
+- Each human step says which role must act; approvals are the reviewer's alone (D51).
 """
 from __future__ import annotations
 
@@ -39,7 +49,7 @@ def _outreach(actor: str) -> None:
 
 
 def _reply(actor: str) -> None:
-    simulator.reply(LEAD, actor="simulator")
+    simulator.reply(LEAD, actor="simulator", turn=0)       # the turn with the facts, whatever came before
 
 
 def _documents(actor: str) -> None:
@@ -53,6 +63,12 @@ def _complete(actor: str) -> None:
 def _pick_slot(actor: str) -> None:
     simulator.choose_slot(LEAD, 1, actor="simulator")
 
+
+ROLE_FOR = {"approve_qualification": "reviewer", "approve_form": "reviewer", "officer": "officer"}
+ACTION_FOR = {"approve_qualification": "Sign in as reviewer and click Approve on the Review page",
+              "approve_form": "Sign in as reviewer and click Approve form on the Review page",
+              "officer": "Sign in as officer and record the call outcome on the Officer call page"}
+HOLD_FLAG = "possible_opt_out"
 
 # (id, who, what, done when, run or None for a human step, where to click)
 STEPS: list[tuple[str, str, str, Any, Any, str]] = [
@@ -77,6 +93,11 @@ STEPS: list[tuple[str, str, str, Any, Any, str]] = [
 ]
 
 
+def _held() -> bool:
+    case = cases.get(CASE)
+    return bool(case) and HOLD_FLAG in (case.get("flags") or [])
+
+
 def status() -> dict[str, Any]:
     state = _state()
     steps, current = [], None
@@ -84,34 +105,57 @@ def status() -> dict[str, Any]:
         is_done = bool(done(state))
         if not is_done and current is None:
             current = sid
-        steps.append({"id": sid, "by": by, "what": what, "done": is_done, "human": run is None, "where": where})
+        steps.append({"id": sid, "by": by, "what": what, "done": is_done, "human": run is None, "where": where,
+                      "role": ROLE_FOR.get(sid), "action": ACTION_FOR.get(sid)})
     off_path = state is not None and _rank(state) < 0
+    waiting = None
+    if current is not None:
+        cur = next(s for s in steps if s["id"] == current)
+        if _held():
+            waiting = {"role": "reviewer", "where": "#review",
+                       "action": "The case is on hold (a reply may be an opt-out). Sign in as reviewer and resolve it "
+                                 "on the Review page (Resume outreach), then continue."}
+        elif cur["human"]:
+            waiting = {"role": cur["role"], "where": cur["where"], "action": cur["action"]}
     return {"case_id": CASE, "state": state, "steps": steps, "current": current, "finished": current is None,
-            "off_path": off_path, "tracker": f"#tracker/{CASE}"}
+            "off_path": off_path, "waiting_for": waiting, "tracker": f"#tracker/{CASE}",
+            "tip": "Best run with three browser windows (one private window per role): admin runs this page, "
+                   "reviewer approves on Review, officer records the call."}
+
+
+def _advance(actor: str) -> dict[str, Any]:
+    ran: list[str] = []
+    for _ in range(len(STEPS)):
+        st = status()
+        if st["finished"] or st["off_path"] or st["waiting_for"]:
+            break
+        step = next(s for s in STEPS if s[0] == st["current"])
+        try:
+            step[4](actor)
+        except Exception as e:                           # never a 500: say what failed, keep the audit trail
+            audit.record(actor, "demo_step_failed", case_id=CASE, detail={"step": step[0], "error": type(e).__name__,
+                                                                         "message": str(e)[:300]})
+            return {**status(), "ran": ran,
+                    "error": f"Step '{step[0]}' failed ({type(e).__name__}: {str(e)[:200]}). "
+                             "Nothing was skipped; click 'Run to the next human step' to try it again."}
+        ran.append(step[0])
+        audit.record(actor, "demo_step", case_id=CASE, detail={"step": step[0]})
+        if status()["current"] == step[0]:              # nothing moved: stop rather than loop
+            break
+    return {**status(), "ran": ran, "error": None}
 
 
 def advance(actor: str) -> dict[str, Any]:
     """Run automatic steps until a human step (or the end). Returns the new status and what ran."""
-    ran = []
-    for _ in range(len(STEPS)):
-        st = status()
-        if st["finished"] or st["off_path"]:
-            break
-        step = next(s for s in STEPS if s[0] == st["current"])
-        if step[4] is None:                              # a person must do this one: stop here
-            break
-        step[4](actor)
-        ran.append(step[0])
-        audit.record(actor, "demo_step", case_id=CASE, detail={"step": step[0]})
-        if status()["current"] == step[0]:              # nothing moved (e.g. a hold): stop rather than loop
-            break
-    return {**status(), "ran": ran}
+    with demo_reset.exclusive():
+        return _advance(actor)
 
 
 def start(actor: str) -> dict[str, Any]:
-    demo_reset.reset_demo(actor)
-    audit.record(actor, "demo_started", case_id="", detail={"case": CASE})
-    return advance(actor)
+    with demo_reset.exclusive():
+        demo_reset.reset_unlocked(actor)
+        audit.record(actor, "demo_started", case_id="", detail={"case": CASE})
+        return _advance(actor)
 
 
 __all__ = ["status", "advance", "start", "documents", "scheduling"]

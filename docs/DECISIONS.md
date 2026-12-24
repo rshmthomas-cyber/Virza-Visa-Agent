@@ -247,3 +247,42 @@ A partial UNIQUE index allows one *active* call per slot. The mock calendar refu
   - booked call: same as waiting for a booking.
 - **The restart test** drops every connection and cache between steps, as a server restart does (`workflow`, `signoff`, `providers`, `db`), and continues through a new app client. Each step resumes, a booking retry returns the same call, and every email exists once.
 - **The guided demo** (admin, `app/demo_path.py`) resets the sandbox and runs Example Corp's automatic steps. It stops at the three human steps: approve the qualification, approve the form, and the officer's outcome. It keeps no state of its own, so it also survives a restart.
+
+## After the M6 browser test: guided-demo fix and UI clarity pass
+
+**D50. The guided demo runs one step at a time and cannot strand the case.** The 500 at step 3 had one cause and two effects (from the archived audit logs):
+- **Cause:** **Start** was clicked again while the first request was still in the employer-reply step. The second reset deleted the data under it, and the first request crashed halfway: entry 51 `email_received`, then nothing.
+- **Effect 1, the 500.** The crash itself reached the browser.
+- **Effect 2, the stuck case.** The reply was already stored. The simulator's "next scripted turn" counts stored replies, so each retry sent turn 2 or 3. Those turns carry no facts, and turn 3 ("Thanks, that is clear…") is even held as a possible opt-out. The case never qualified and stayed in its pre-reply state (`outreach_sent` / `follow_up_1`).
+
+What changed:
+- **One at a time:** demo reset, **Start** and **Run to the next human step** take one lock (`demo_reset.exclusive()`). A second click is refused at once with 409 "still running", never queued behind the first.
+- **The right reply:** the demo's reply step always sends the turn with the facts (`simulator.reply(..., turn=0)`).
+- **No 500s:** a step that fails is audited (`demo_step_failed`) and reported as a message ("click again to retry").
+- **No silent stall:** a hold (possible opt-out) is shown as the reviewer's turn.
+
+Regression tests cover a reply that crashed halfway, the case in `follow_up_1`, the double click, and a failing step. The whole demo runs end to end as a test through the API: all 9 steps, three sessions (admin, reviewer, officer), the officer's outcome, every email once, and a valid hash chain.
+
+**D51. Only the reviewer decides; admin reads.** Who may do what:
+- **Reviewer only:** approve, reject, sign off, edit or confirm facts, resolve holds, accept or reject a document check, and confirm or correct a form field.
+- **Admin:** sees the Review page read-only. There are no decision buttons, and a notice explains who can act.
+- **Enforced twice:** the API refuses everyone else with 403 (audited `access_denied`). `review.decide()` itself also refuses a signed-in user whose role is not reviewer (audited `decision_refused`), so no other code path can approve.
+- **Admin keeps:** the sandbox tools (reset, guided demo). Each paused demo step names the role that must act. A tip says the demo is best run with three browser windows, one per role.
+- *Why:* the person who runs the system should not also be the one who approves cases (separation of duties).
+
+**D52. The sample documents look like what they are.**
+- **Passport:** drawn as a specimen data page. Issuing state UTO, a photo placeholder box, labelled fields, and the two MRZ lines printed at the bottom. A big see-through SPECIMEN / SAMPLE / SYNTHETIC watermark and a "what this is" note make it obviously fake.
+- **Offer letter:** a simple letterhead with a red SAMPLE stamp and a fictional address.
+- **Still read by code:** every "Label: value" stays on one text line, and the MRZ printed on the page is exactly the one the check reads (tested), so the document checks did not change.
+
+**D53. One visual language.**
+- **Colour has one meaning everywhere:** green = pass / verified / done, amber = needs a person, red = fail / declined / stopped, grey = information.
+- **Who made something:** Code grey, AI purple, Person blue, employer (simulated) grey dashed.
+- **Buttons:** one filled button per card for the next action; everything else is a quieter button or a link.
+- **Text:** every audit entry and review item is one plain-English sentence, made on the server (`tracker.describe`, `review.summary`, tested). Raw JSON appears only under "Technical detail".
+- **Case page:** a seven-step stepper with "Next: *who* must *do what*" and a link to where it is done.
+- **Form tab:** a summary ("55 verified · 3 need you · 2 missing"), Confirm only on amber rows, and a small Correct link elsewhere. Workers with every field verified collapse to one line.
+- **Documents tab:** shows only the documents that need attention; passing ones collapse to one line.
+- **Tracker:** shows key steps by default, without views and the "queued" half of every email.
+- **Navigation:** follows the journey (Leads, Mail, Review, Case, Tracker). The sandbox tools (Employer simulator, Officer simulation, Audit log, Guided demo) sit in their own group on the right.
+- **Checked in a browser:** `scripts/ui_screenshots.py` screenshots every page in headless Edge while walking the guided demo.
