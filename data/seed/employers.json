@@ -186,7 +186,7 @@
         "roles": [
           "HVAC Technician"
         ],
-        "workers": 3,
+        "workers": 4,
         "hiring_evidence": "offer_letter",
         "start_in_days": 40,
         "prior_visa_refusal": false

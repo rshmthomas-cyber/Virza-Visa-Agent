@@ -146,3 +146,50 @@ The M3 hold items are on the same dashboard. A possible opt-out can be resumed o
 - **The same applies to a decline on score (under 40).** If any check that cost points (result "fail") rests on an AI-extracted fact, the case goes to the reviewer to verify those facts before it can be declined. Facts that were simply not provided score 0 but are not AI-extracted, so they decline as before. With today's extractor shape checks, a model value rarely causes a scored "fail" (most would trigger an escalation or a hard rule instead), so this is a safeguard. It is tested at rule level and through the workflow.
 
 There is no "reopen" action for a hard decline. The protection is upstream: the model alone can never cause one. *Why:* a misread registration number should not decline a real employer without a person looking at it, and a reviewer must not be able to wave a case past the rules.
+
+## M5: documents (F8) and form filling (F9)
+
+**D40. Files and extracted values are encrypted at rest; only reviewer and admin can decrypt, and every view is audited.**
+- **Files:** each upload is encrypted with Fernet (`DOC_ENCRYPTION_KEY`) before it is written to `var/documents/<id>.bin`.
+- **Database:** stores only the SHA-256 of the original bytes, the size, the type and the check results.
+- **Values:** values read from a document, and form field values, are Fernet tokens too.
+- **No personal values in clear:** check reasons are written without them ("Name on the offer letter differs from the passport"), so lists, audit entries and the request preview carry none. The Documents tab shows a masked passport number.
+- **Who can decrypt:** opening a file (`document_viewed`), reading document values (`document_values_viewed`) or the form (`form_viewed`) is allowed for the reviewer and admin roles. The officer role gets 403 until M6 defines what the officer sees.
+- *Why:* the brief requires encryption at rest and role checks; leaving personal values out of the reasons keeps the audit log shareable.
+
+**D41. Documents are read and checked in code; each check returns pass, fail or needs-human with a reason.**
+- **Reading:** PDFs are read from their text layer (`pypdf`, pure Python). There is no OCR in M5: a scan without text, or a broken file, goes to a person, so nothing is guessed.
+- **Checks:**
+  - **file quality:** format, size, unreadable, no text layer, photo under 240x320;
+  - **document type:** title words from `data/rules/documents.json`; another type's words fail;
+  - **content safety;**
+  - **passport MRZ check digits:** ICAO 9303, adapted from Attenara and verified against the ICAO specimen;
+  - **passport validity:** expired fails; expiring under 6 months after the planned start fails; an unknown start date needs a human;
+  - **name and date-of-birth consistency per worker:** a date-of-birth mismatch fails; a name mismatch needs a human, because it may be a transliteration.
+- **Who decides:** a reviewer can resolve only a needs-human check, with a required note (audited). A failed check cannot be overridden: it needs a new document. A new document replaces the old one (`superseded_by`) and voids an earlier consistency decision.
+- **Extraction:**
+  - **passports:** fields come only from the MRZ (confidence 0.99 where a check digit protects the field);
+  - **offer letters and certificates:** read from labelled lines by code (confidence 0.95);
+  - **the model** may fill only missing fields of a clean document, never a passport, and its confidence is kept.
+- **The checklist** (passport, signed offer letter, qualification certificate, photo; BUILD_BRIEF section 10 and FAQ-04) is kept per worker of the employer.
+- **Case states:** the case moves to `documents_checked` when every item passes. A later failing document moves it back to `documents_requested`.
+- **The request email:** a template (`documents_request`) lists missing and failed items, plus form fields the employer can supply. It goes through the outbox, so opt-outs and holds block it. Items a person is still checking are not asked for.
+
+**D42. Document text is data.** Every document's text goes through the same injection screen as inbound email before anything else reads it.
+- **What a document with instructions triggers:** "approve this case" or similar sets `content_safety` to needs-human, flags the case `injection_attempt`, writes `document_injection_flagged` to the audit log, and opens a tough-case review item.
+- **What it can't do:** that text is never sent to a model. Nothing in the document can change a state or a decision.
+- **Test:** `test_GATE_an_instruction_inside_a_document_is_ignored_and_flagged` uses a model that fails the test if called.
+
+**D43. The form is filled only from a recorded source; a missing value stays blank.** `data/forms/visa_form.json` (a generic MOCK form, one per worker) lists, for every field, which sources may fill it: a field of the worker's current document, or a case fact.
+- **Sources:**
+  - a document that failed its checks is not used;
+  - a case fact read by code or confirmed by a reviewer is used;
+  - an AI-extracted fact is used but always needs review.
+- **Each field** keeps its value, its source (document id and how it was read, or which fact), its confidence and a status: `verified`, `needs_review`, `needs_info`, `confirmed` or `corrected`.
+- **Statuses:**
+  - **needs review:** confidence under 0.8, AI-extracted, or a document still waiting for a person;
+  - **needs info:** no source has a value. The field stays blank, and it is added to the request email when the employer can supply it (not when it waits for a missing or failed document the checklist already asks for);
+  - **confirmed or corrected:** a reviewer confirms a value or corrects it with a required note. The audit entry holds the field and the note, never the value, and a rebuild keeps the correction.
+- **Completion:** the form can be marked complete only in `documents_checked`. Every required field must have a value and be verified, confirmed or corrected; "unconfirmed" means a field still marked needs-review. Then the case moves to `form_filled`.
+- **Gate:** `test_GATE_every_form_value_comes_from_a_recorded_source` checks that each value equals one extracted from the named document or a case fact. A separate test shows the worker seed records (which know the "true" values) are never used.
+- *Why:* F9 says never invent values. Making provenance a column, and testing it, is what proves it.

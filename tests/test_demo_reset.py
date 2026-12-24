@@ -21,7 +21,7 @@ def test_reset_clears_demo_data_and_reseeds(seeded):
     for table in ("leads", "cases", "outbox", "mail_messages", "opt_outs"):
         assert db.q1(f"SELECT COUNT(*) AS n FROM {table}")["n"] == 0, table
     assert db.q1("SELECT COUNT(*) AS n FROM employers")["n"] == 12          # reseeded; CLIENT-* rows gone
-    assert db.q1("SELECT COUNT(*) AS n FROM workers")["n"] == 7
+    assert db.q1("SELECT COUNT(*) AS n FROM workers")["n"] == 8                 # 7 + MOCK-WK-008 (M5 name mismatch)
     assert db.q1("SELECT COUNT(*) AS n FROM users")["n"] == 3
     store = providers.vector_store()
     assert store.faq_count() == 15

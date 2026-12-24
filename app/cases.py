@@ -30,7 +30,9 @@ ALLOWED: dict[str, set[str]] = {
     "qualification": {"declined", "human_review"},
     "human_review": {"documents_requested", "declined"},
     "declined": set(),
-    "documents_requested": set(),        # M5 adds: documents_checked ...
+    "documents_requested": {"documents_checked"},           # M5: every checklist item passed
+    "documents_checked": {"documents_requested", "form_filled"},   # a new failing document re-opens collection
+    "form_filled": set(),                                    # M6 adds: human_approval ...
     OUTREACH_STOPPED: set(),
 }
 

@@ -45,7 +45,9 @@ def conn() -> sqlite3.Connection:
 # Columns added after the first release of a table: added in place to older databases.
 ADDED_COLUMNS = {"outbox": ["source", "model", "prompt_sha256", "output_sha256", "parts", "steps"],
                  "qualifications": ["facts", "decided_by", "actor"],
-                 "review_items": ["decision", "thread_id"]}
+                 "review_items": ["decision", "thread_id"],
+                 "documents": ["sha256", "size_bytes", "mime", "checks", "uploaded_by", "superseded_by"],
+                 "form_fields": ["status", "source_detail", "note", "reviewed_by", "reviewed_at"]}
 
 
 def _add_missing_columns(c: sqlite3.Connection) -> None:

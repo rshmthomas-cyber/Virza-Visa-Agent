@@ -3,12 +3,10 @@
 
 const PAGES = [
   { id: "leads", title: "Leads", render: renderLeads },
-  { id: "case", title: "Case detail", milestone: "M6", text: "One case's timeline, current state and audit entries." },
+  { id: "case", title: "Case: documents & form", render: renderCase },
   { id: "mail", title: "Mail catcher", render: renderMail },
   { id: "simulator", title: "Employer simulator", render: renderSimulator },
   { id: "review", title: "Reviewer dashboard", render: renderReview },
-  { id: "documents", title: "Documents", milestone: "M5", text: "Upload SAMPLE documents, checklist status, expired and missing flags." },
-  { id: "form", title: "Form view", milestone: "M5", text: "Visa form fields with source document, confidence and flags." },
   { id: "officer", title: "Officer simulation", milestone: "M6", text: "SIMULATION: approve, reject or ask for more information." },
   { id: "audit", title: "Audit log", render: renderAudit },
 ];
@@ -155,12 +153,14 @@ async function renderLeads() {
         const stop = l.opted_out ? "" : `<button class="secondary" type="button" data-stop="${esc(l.id)}">Simulate "STOP" reply</button>`;
         const qualify = l.state === "conversation" && !l.opted_out
           ? `<button class="secondary" type="button" data-qualify="${esc(l.case_id || l.id.replace("LEAD", "CASE"))}" title="Score now with the facts known so far">Qualify now</button>` : "";
+        const docs = ["documents_requested", "documents_checked", "form_filled"].includes(l.state)
+          ? `<a class="btn secondary" href="#case/${esc(l.case_id || l.id.replace("LEAD", "CASE"))}/documents">Documents &amp; form</a>` : "";
         return `<tr${skipped ? ' class="dim"' : ""}><td>${l.rank}</td>
           <td><details><summary><strong>${l.score}</strong></summary><ul class="reasons">${reasons}</ul></details></td>
           <td>${esc(l.full_name)}<br><span class="muted">${esc(l.email)}</span></td>
           <td>${esc(l.company)}<br><span class="muted">client ${esc(l.employer_id)}</span></td>
           <td>${state}${flags}</td><td>${l.follow_ups_sent ?? 0} / 2</td>
-          <td>${send} ${qualify} ${stop}</td></tr>`;
+          <td>${send} ${qualify} ${docs} ${stop}</td></tr>`;
       }).join("") || '<tr><td colspan="7">No leads yet. Click "Import leads".</td></tr>';
       tbody.querySelectorAll("[data-send]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.send}/outreach`, {}); });
       tbody.querySelectorAll("[data-override]").forEach((b) => {
@@ -354,6 +354,164 @@ async function renderReview() {
   });
 }
 
+// ---------------------------------------------------------------- M5: case page (Overview · Documents · Form)
+// URL: #case/<case id>/<tab>. Values are decrypted by the server for reviewer/admin only, and every
+// view is audited there. Document text is never shown here; files open through /api/documents/<id>/file.
+const DOC_STATUS = { received: "ok", failed: "bad", needs_human: "sim", missing: "tpl" };
+const CHECK_PILL = { pass: "ok", fail: "bad", needs_human: "sim" };
+const FIELD_PILL = { verified: "ok", confirmed: "ok", corrected: "ai", needs_review: "sim", needs_info: "bad" };
+const FIELD_LABEL = { verified: "verified", confirmed: "confirmed by reviewer", corrected: "corrected by reviewer",
+  needs_review: "needs review", needs_info: "needs info (blank)" };
+const DOC_LABEL = { passport: "Passport", offer_letter: "Offer letter", qualifications: "Qualifications", photo: "Photo" };
+
+function caseRoute() {
+  const [, caseId, tab] = (location.hash || "").slice(1).split("/");
+  return { caseId: caseId || "", tab: tab || "documents" };
+}
+
+async function renderCase() {
+  const { caseId, tab } = caseRoute();
+  page.innerHTML = `<div class="card"><h1>Case: documents &amp; form <span class="pill sim">SAMPLE / SYNTHETIC</span></h1>
+    <div class="toolbar"><label>Case <select id="case-pick"><option value="">Choose a case…</option></select></label>
+    <span id="case-tabs"></span></div><div id="case-msg" class="muted"></div></div><div id="case-body"></div>`;
+  let list;
+  try { list = await (await api("/api/cases")).json(); } catch (e) { document.getElementById("case-msg").textContent = e.message; return; }
+  const pick = document.getElementById("case-pick");
+  pick.innerHTML += list.map((c) => `<option value="${esc(c.id)}" ${c.id === caseId ? "selected" : ""}>${esc(c.id)} · ${esc(c.company)} · ${esc(c.state)}</option>`).join("");
+  pick.onchange = () => { location.hash = `#case/${pick.value}/${tab}`; };
+  if (!caseId) { document.getElementById("case-body").innerHTML = '<div class="card muted">Pick a case. Documents are collected after a reviewer approves the qualification.</div>'; return; }
+  document.getElementById("case-tabs").innerHTML = ["overview", "documents", "form"].map((t) =>
+    `<a class="tab ${t === tab ? "active" : ""}" href="#case/${esc(caseId)}/${t}">${t[0].toUpperCase() + t.slice(1)}</a>`).join(" ");
+  const c = list.find((x) => x.id === caseId) || {};
+  try {
+    if (tab === "form") { await renderFormTab(caseId); }
+    else if (tab === "overview") { renderOverviewTab(c); }
+    else { await renderDocumentsTab(caseId, c); }
+  } catch (e) { document.getElementById("case-body").innerHTML = `<div class="card">${esc(e.message)}</div>`; }
+}
+
+function renderOverviewTab(c) {
+  document.getElementById("case-body").innerHTML = `<div class="card"><h2>${esc(c.company)}</h2>
+    <p>Case <strong>${esc(c.id)}</strong> · state <span class="pill tpl">${esc(c.state)}</span> · lead ${esc(c.lead_id)}</p>
+    <p class="muted">The case timeline and the officer call arrive in M6. Documents and the form are on the other tabs.</p></div>`;
+}
+
+function checksHtml(doc) {
+  return doc.checks.map((ch) => {
+    const res = ch.resolved || ch.result;
+    const resolved = ch.resolved ? ` <span class="muted">(resolved by ${esc(ch.resolved_by)}: ${esc(ch.note)})</span>` : "";
+    const actions = ch.result === "needs_human" && !ch.resolved
+      ? ` <button type="button" class="secondary" data-resolve="pass" data-check="${esc(ch.check)}" data-doc="${esc(doc.id)}">Accept</button>
+         <button type="button" class="secondary warn" data-resolve="fail" data-check="${esc(ch.check)}" data-doc="${esc(doc.id)}">Reject</button>` : "";
+    return `<li><span class="pill ${CHECK_PILL[res]}">${esc(res.replace("_", " "))}</span> <strong>${esc(ch.check.replace(/_/g, " "))}</strong>: ${esc(ch.reason)}${resolved}${actions}</li>`;
+  }).join("");
+}
+
+async function renderDocumentsTab(caseId, c) {
+  const data = await (await api(`/api/cases/${caseId}/documents`)).json();
+  const cl = data.checklist;
+  const types = Object.keys(DOC_LABEL);
+  const rows = cl.workers.map((w) => {
+    const cells = w.items.map((i) => `<td><span class="pill ${DOC_STATUS[i.status]}">${esc(i.status.replace("_", " "))}</span></td>`).join("");
+    const cons = w.consistency;
+    const cr = cons ? (cons.resolved || cons.result) : null;
+    const consCell = cons ? `<span class="pill ${CHECK_PILL[cr]}">${esc(cr.replace("_", " "))}</span>
+        <div class="muted">${esc(cons.reason)}</div>${cons.result === "needs_human" && !cons.resolved
+          ? `<button type="button" class="secondary" data-resolve="pass" data-check="consistency" data-worker="${esc(w.worker_id)}">Accept</button>
+             <button type="button" class="secondary warn" data-resolve="fail" data-check="consistency" data-worker="${esc(w.worker_id)}">Reject</button>` : ""}`
+      : '<span class="muted">waiting for documents</span>';
+    return `<tr><td>${esc(w.worker)}<div class="muted mono">${esc(w.worker_id)}</div></td>${cells}<td>${consCell}</td></tr>`;
+  }).join("");
+  const docs = data.documents.map((d) => `<div class="review-item"><h3>${esc(d.id)} · ${esc(DOC_LABEL[d.doc_type])} · ${esc(d.worker_id)}
+      <span class="pill ${CHECK_PILL[d.status]}">${esc(d.status.replace("_", " "))}</span></h3>
+      <p class="muted">${esc(d.filename)} · ${esc(d.mime)} · ${esc(d.size_bytes)} bytes · SHA-256 <span class="mono">${esc((d.sha256 || "").slice(0, 16))}…</span>
+      · stored encrypted${d.preview ? ` · passport no. ${esc(d.preview)}` : ""} · from ${esc(d.uploaded_by)}</p>
+      <ul class="reasons">${checksHtml(d)}</ul>
+      <a class="btn secondary" href="/api/documents/${esc(d.id)}/file" target="_blank" rel="noopener" title="Decrypts the file; the view is recorded in the audit log">View file (audited)</a></div>`).join("")
+    || '<p class="muted">No documents yet.</p>';
+  const lead = c.lead_id || "";
+  document.getElementById("case-body").innerHTML = `
+    <div class="card"><h2>Checklist</h2>
+      <p>${cl.complete ? '<span class="pill ok">complete: every document passed</span>' : `<span class="pill sim">${cl.problems.length} open item(s)</span>`}
+      · case state <strong>${esc(data.case.state)}</strong>${data.case.flags.length ? ` · flags: ${esc(data.case.flags.join(", "))}` : ""}</p>
+      <table><thead><tr><th>Worker</th>${types.map((t) => `<th>${DOC_LABEL[t]}</th>`).join("")}<th>Name / date of birth match</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="toolbar">
+        <button type="button" class="secondary" id="sim-docs" title="The fictional employer sends its workers' SAMPLE documents">Simulate: employer sends documents</button>
+        <button type="button" class="secondary" id="sim-fixed" title="Renewed passport, missing photo, corrected offer letter">Simulate: employer sends corrections</button>
+      </div></div>
+    <div class="card"><h2>Request email</h2>
+      ${data.request_preview.length ? `<p>These items would be requested (written by the checks in code):</p><ul>${data.request_preview.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+        <button type="button" id="send-request">Send request email</button> <span class="muted">Goes through the outbox: opt-outs and holds are checked first.</span>`
+        : '<p class="muted">Nothing to request.</p>'}</div>
+    <div class="card"><h2>Upload a document</h2>
+      <form id="upload" class="toolbar"><select name="worker_id">${cl.workers.map((w) => `<option value="${esc(w.worker_id)}">${esc(w.worker)}</option>`).join("")}</select>
+      <select name="doc_type">${types.map((t) => `<option value="${t}">${DOC_LABEL[t]}</option>`).join("")}</select>
+      <input type="file" name="file" required> <button type="submit">Upload</button></form>
+      <p class="muted">Encrypted before it is stored. Its text is screened for instructions before anything reads it.</p></div>
+    <div class="card"><h2>Documents and checks</h2>${docs}</div>`;
+  const msg = (t) => { document.getElementById("case-msg").textContent = t; };
+  const run = async (fn) => { try { await fn(); await renderCase(); } catch (e) { msg(e.message); } };
+  document.getElementById("sim-docs").onclick = () => run(() => api(`/api/simulator/${lead}/documents`, {}));
+  document.getElementById("sim-fixed").onclick = () => run(() => api(`/api/simulator/${lead}/documents?fixed=true`, {}));
+  const send = document.getElementById("send-request");
+  if (send) { send.onclick = () => run(async () => { const r = await (await api(`/api/cases/${caseId}/documents/request`, {})).json(); msg(r.sent ? "Request email sent (see Mail catcher)." : `Not sent: ${r.reason || "blocked (opt-out or hold)"}`); }); }
+  document.getElementById("upload").onsubmit = (ev) => {
+    ev.preventDefault();
+    run(async () => {
+      const res = await fetch(`/api/cases/${caseId}/documents`, { method: "POST", body: new FormData(ev.target) });
+      if (!res.ok) { throw new Error((await res.json()).detail || `Upload failed (${res.status})`); }
+    });
+  };
+  document.querySelectorAll("[data-resolve]").forEach((b) => {
+    b.onclick = () => {
+      const note = prompt(`${b.dataset.resolve === "pass" ? "Accept" : "Reject"} this check. Note for the audit log (required):`);
+      if (!note) { return; }
+      run(() => api(`/api/cases/${caseId}/documents/resolve`, { check: b.dataset.check, result: b.dataset.resolve, note,
+        document_id: b.dataset.doc || null, worker_id: b.dataset.worker || null }));
+    };
+  });
+}
+
+async function renderFormTab(caseId) {
+  const form = await (await api(`/api/cases/${caseId}/form`)).json();
+  const byWorker = {};
+  form.fields.forEach((f) => { (byWorker[f.worker_id] = byWorker[f.worker_id] || []).push(f); });
+  const blocks = Object.values(byWorker).map((fields) => `<div class="card"><h2>${esc(fields[0].worker)} <span class="muted mono">${esc(fields[0].worker_id)}</span></h2>
+    <table><thead><tr><th>Field</th><th>Value</th><th>Status</th><th>Source</th><th>Confidence</th><th></th></tr></thead><tbody>
+    ${fields.map((f) => `<tr><td>${esc(f.label)}${f.required ? " *" : ""}</td>
+      <td>${f.value === null ? '<span class="muted">(blank: never guessed)</span>' : esc(f.value)}</td>
+      <td><span class="pill ${FIELD_PILL[f.status] || "tpl"}">${esc(FIELD_LABEL[f.status] || f.status)}</span>${f.why ? `<div class="muted">${esc(f.why)}</div>` : ""}</td>
+      <td class="muted">${esc(f.source || "")}</td>
+      <td>${f.confidence === null ? "" : `<span class="pill ${f.confidence >= 0.8 ? "tpl" : "sim"}">${esc(f.confidence)}</span>`}</td>
+      <td>${f.value !== null && !["confirmed", "corrected"].includes(f.status) ? `<button type="button" class="secondary" data-field="${esc(f.field)}" data-worker="${esc(f.worker_id)}" data-act="confirm">Confirm</button>` : ""}
+        <button type="button" class="secondary" data-field="${esc(f.field)}" data-worker="${esc(f.worker_id)}" data-act="correct">Correct</button></td></tr>`).join("")}
+    </tbody></table></div>`).join("");
+  document.getElementById("case-body").innerHTML = `<div class="card"><h2>${esc(form.title)}</h2>
+      <p class="muted">Filled only from checked documents and verified case facts. A blank field is never guessed: it is
+      asked for. Low-confidence and AI-extracted values wait for your confirmation. * = required.</p>
+      ${form.blockers.length ? `<p><span class="pill sim">${form.blockers.length} field(s) block completion</span></p>
+        <ul>${form.blockers.slice(0, 12).map((b) => `<li>${esc(b)}</li>`).join("")}${form.blockers.length > 12 ? "<li>…</li>" : ""}</ul>`
+        : '<p><span class="pill ok">every required field is filled and verified or confirmed</span></p>'}
+      <button type="button" id="form-complete" ${form.blockers.length || form.state !== "documents_checked" ? "disabled" : ""}>Mark form complete</button>
+      <span class="muted">case state ${esc(form.state)}</span></div>${blocks || '<div class="card muted">No form yet.</div>'}`;
+  const msg = (t) => { document.getElementById("case-msg").textContent = t; };
+  document.getElementById("form-complete").onclick = async () => {
+    try { await api(`/api/cases/${caseId}/form/complete`, {}); await renderCase(); } catch (e) { msg(e.message); }
+  };
+  document.querySelectorAll("[data-act]").forEach((b) => {
+    b.onclick = async () => {
+      const body = { worker_id: b.dataset.worker, field: b.dataset.field, action: b.dataset.act, note: "" };
+      if (body.action === "correct") {
+        body.value = prompt("Correct value (as shown on the document):");
+        if (!body.value) { return; }
+        body.note = prompt("Where does this value come from? (required, recorded in the audit log)") || "";
+        if (!body.note) { return; }
+      }
+      try { await api(`/api/cases/${caseId}/form/fields`, body); await renderCase(); } catch (e) { msg(e.message); }
+    };
+  });
+}
+
 async function resetDemo() {
   const word = prompt(
     "Reset demo data?\n\nThis deletes all leads, cases, emails, opt-outs and client memory, then reseeds the sandbox.\n" +
@@ -371,7 +529,7 @@ async function resetDemo() {
 }
 
 function route() {
-  const id = (location.hash || "#leads").slice(1);
+  const id = (location.hash || "#leads").slice(1).split("/")[0];
   const p = PAGES.find((x) => x.id === id) || PAGES[0];
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.id === p.id));
   if (p.render) { p.render(); } else { renderPlaceholder(p); }

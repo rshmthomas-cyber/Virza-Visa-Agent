@@ -157,9 +157,29 @@ CREATE TABLE IF NOT EXISTS documents (
     doc_type       TEXT NOT NULL CHECK (doc_type IN ('passport', 'offer_letter', 'qualifications', 'photo')),
     filename       TEXT NOT NULL,
     encrypted_path TEXT NOT NULL,                  -- Fernet-encrypted file on disk
-    extracted      TEXT,                           -- JSON: field -> {value, confidence}
+    extracted      TEXT,                           -- Fernet token of JSON: field -> {value, confidence, source}
     flags          TEXT NOT NULL DEFAULT '[]',
-    created_at     TEXT NOT NULL
+    created_at     TEXT NOT NULL,
+    sha256         TEXT,                           -- of the original bytes (the file itself is only stored encrypted)
+    size_bytes     TEXT,
+    mime           TEXT,
+    checks         TEXT,                           -- JSON list: {check, result pass|fail|needs_human, reason} (no personal values)
+    uploaded_by    TEXT,
+    superseded_by  TEXT                            -- a newer document of the same type for the same worker
+);
+
+-- A person's decision on a needs_human document check (M5). A failed check cannot be overridden.
+CREATE TABLE IF NOT EXISTS check_overrides (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id      TEXT NOT NULL,
+    worker_id    TEXT,
+    document_id  TEXT,                             -- NULL for the per-worker consistency check
+    check_name   TEXT NOT NULL,
+    result       TEXT NOT NULL CHECK (result IN ('pass', 'fail')),
+    actor        TEXT NOT NULL,
+    note         TEXT NOT NULL,
+    basis        TEXT,                             -- documents the decision was made on (consistency)
+    created_at   TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS form_fields (
@@ -167,10 +187,15 @@ CREATE TABLE IF NOT EXISTS form_fields (
     case_id          TEXT NOT NULL,
     worker_id        TEXT,
     field            TEXT NOT NULL,
-    value            TEXT,                         -- NULL when not found: never guessed
+    value            TEXT,                         -- Fernet token; NULL when not found: never guessed
     source_document  TEXT,
     confidence       REAL,
     flagged          INTEGER NOT NULL DEFAULT 0,
+    status           TEXT,                         -- verified | needs_review | needs_info | confirmed | corrected
+    source_detail    TEXT,                         -- which document / fact, and how it was read
+    note             TEXT,                         -- JSON {why, ask}
+    reviewed_by      TEXT,
+    reviewed_at      TEXT,
     UNIQUE (case_id, worker_id, field)
 );
 

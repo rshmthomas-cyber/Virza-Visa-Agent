@@ -8,6 +8,7 @@ tokenizers<1            # tokenizers 1.0 removed enable_truncation(), which Chro
 langgraph>=0.2
 langgraph-checkpoint-sqlite>=2.0
 cryptography>=42
+pypdf>=5                # reads the text layer of uploaded PDFs (pure Python)
 # Tests
 pytest>=8.0
 httpx>=0.27

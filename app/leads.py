@@ -168,6 +168,7 @@ def status_label(row: dict[str, Any], min_score: int = OUTREACH_MIN_SCORE) -> st
             "conversation": "replied: in conversation", "outreach_stopped": "outreach stopped",
             "qualification": "being qualified", "declined": "declined (reasons sent)",
             "human_review": "waiting for the human reviewer", "documents_requested": "approved: documents requested",
+            "documents_checked": "documents checked: form in progress", "form_filled": "form complete",
             }.get(row["state"], row["state"])
 
 

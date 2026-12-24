@@ -214,8 +214,9 @@ def _reply_task(lead: dict[str, Any], client_text: str, answers: list[dict[str, 
 def write_email(kind: str, lead: dict[str, Any], *, seq: int = 0, profile: dict[str, Any] | None = None,
                 answers: list[dict[str, Any]] | None = None, client_text: str = "",
                 subject: str = "", case_id: str = "", reasons: list[str] | None = None) -> Draft:
-    """Write one outbound email. kind: outreach | follow_up | reply | injection_reply | decline | next_steps.
-    decline and next_steps (M4) are template-only: the reasons come from app/qualification.py."""
+    """Write one outbound email. kind: outreach | follow_up | reply | injection_reply | decline | next_steps |
+    documents_request. decline, next_steps (M4) and documents_request (M5) are template-only: the reasons
+    and items come from app/qualification.py and app/documents.py."""
     profile = profile or {}
     task: AITask | None = None
     if kind == "outreach":
@@ -268,6 +269,18 @@ def write_email(kind: str, lead: dict[str, Any], *, seq: int = 0, profile: dict[
             Part("faq", "FAQ-04 (verified FAQ answer, copied word for word)", docs),
             Part("template", "authority note",
                  "The final decision on each visa is made by the authority. We will confirm each step by email.")]
+        fixed_after = []
+    elif kind == "documents_request":
+        subject = f"Documents needed: work-visa applications for {lead['company']}"
+        template_middle = [
+            Part("template", "documents request opening",
+                 "Thank you for the documents you have sent so far. To continue preparing the applications, "
+                 "we still need the following:"),
+            Part("template", "items (written by the document checks in code)",
+                 "\n".join(f"- {r}" for r in (reasons or []))),
+            Part("template", "documents request close",
+                 "Please reply with the missing or corrected documents. Each document is checked when it arrives, "
+                 "and a person reviews anything the checks cannot settle.")]
         fixed_after = []
     else:
         raise ValueError(f"unknown email {kind}#{seq}")

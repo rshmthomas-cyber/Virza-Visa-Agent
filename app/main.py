@@ -13,13 +13,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (audit, auth, cases, config, conversation, db, demo_reset, facts, leads, outreach, provenance,
-               providers, review, simulator, workflow)
+from . import (audit, auth, cases, config, conversation, db, demo_reset, documents, facts, forms, leads, outreach,
+               provenance, providers, review, simulator, workflow)
 
 log = logging.getLogger("visa_agent")
 
@@ -264,6 +264,138 @@ def api_qualification(case_id: str, user: dict = Depends(auth.require_role(*STAF
         for k in ("checks", "reasons", "facts"):
             r[k] = db.loads(r[k], None)
     return rows
+
+
+# ---------------------------------------------------------------- F8 documents + F9 form (M5)
+def _case_or_404(case_id: str) -> dict[str, Any]:
+    case = cases.get(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="No such case")
+    return case
+
+
+@app.get("/api/cases")
+def api_cases(user: dict = Depends(auth.require_role(*STAFF))) -> list[dict[str, Any]]:
+    """Cases for the case page selector (state and company only)."""
+    return db.q("SELECT c.id, c.state, l.company, l.id AS lead_id FROM cases c JOIN leads l ON l.id = c.lead_id "
+                "ORDER BY c.id")
+
+
+@app.get("/api/cases/{case_id}/documents")
+def api_case_documents(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    """Checklist and check results. Lists carry no personal values (redacted preview only)."""
+    case = _case_or_404(case_id)
+    docs = []
+    for d in documents.current_documents(case_id):
+        values = documents.fields_of(d)
+        number = (values.get("document_number") or {}).get("value")
+        docs.append({k: d[k] for k in ("id", "worker_id", "doc_type", "filename", "mime", "sha256", "size_bytes",
+                                       "created_at", "uploaded_by", "status", "checks", "flags")}
+                    | {"preview": documents.masked(number) if number else ""})
+    return {"case": {"id": case_id, "state": case["state"], "flags": case["flags"]},
+            "checklist": documents.checklist(case_id), "documents": docs,
+            "request_preview": documents.request_items(case_id)}
+
+
+@app.post("/api/cases/{case_id}/documents")
+async def api_upload_document(case_id: str, worker_id: str = Form(...), doc_type: str = Form(...),
+                              file: UploadFile = File(...), user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    data = await file.read()
+    try:
+        return documents.ingest(case_id, worker_id, doc_type, file.filename or "upload", data,
+                                file.content_type or "application/octet-stream", actor=user["id"])
+    except documents.DocumentError as e:
+        raise HTTPException(status_code=409 if "collected after" in str(e) else 400, detail=str(e)) from None
+
+
+@app.get("/api/documents/{doc_id}/file")
+def api_document_file(doc_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> Response:
+    """The decrypted file, for reviewer and admin only; every view is audited."""
+    try:
+        data, mime, filename = documents.view_file(doc_id, user)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such document") from None
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
+    return Response(content=data, media_type=mime, headers={"Content-Disposition": f'inline; filename="{filename}"',
+                                                            "Cache-Control": "no-store"})
+
+
+class ResolveBody(BaseModel):
+    check: str
+    result: str                  # pass | fail
+    note: str = ""
+    document_id: str | None = None
+    worker_id: str | None = None
+
+
+@app.post("/api/cases/{case_id}/documents/resolve")
+def api_resolve_check(case_id: str, body: ResolveBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    try:
+        return documents.resolve(case_id, body.check, body.result, user["id"], note=body.note,
+                                 document_id=body.document_id, worker_id=body.worker_id)
+    except documents.DocumentError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@app.post("/api/cases/{case_id}/documents/request")
+def api_request_documents(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    return documents.send_request(case_id, actor=user["id"])
+
+
+@app.post("/api/simulator/{lead_id}/documents")
+def api_simulator_documents(lead_id: str, fixed: bool = False,
+                            user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    try:
+        return simulator.send_documents(lead_id, fixed=fixed, actor=f"simulator:{user['id']}")
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such lead") from None
+    except documents.DocumentError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+
+
+@app.get("/api/cases/{case_id}/form")
+def api_form(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    try:
+        return forms.view(case_id, user)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
+
+
+class FieldBody(BaseModel):
+    worker_id: str
+    field: str
+    action: str                  # confirm | correct
+    value: str | None = None
+    note: str = ""
+
+
+@app.post("/api/cases/{case_id}/form/fields")
+def api_form_field(case_id: str, body: FieldBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    try:
+        if body.action == "confirm":
+            forms.confirm(case_id, body.worker_id, body.field, user["id"], note=body.note)
+        elif body.action == "correct":
+            forms.correct(case_id, body.worker_id, body.field, body.value or "", user["id"], note=body.note)
+        else:
+            raise forms.FormError("action is confirm or correct")
+    except forms.FormError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    return {"ok": True, "blockers": forms.blockers(case_id)}
+
+
+@app.post("/api/cases/{case_id}/form/complete")
+def api_form_complete(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    try:
+        return forms.complete(case_id, user["id"])
+    except forms.FormError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
 
 
 # ---------------------------------------------------------------- Admin: reset demo data

@@ -1,0 +1,21 @@
+{
+  "_note": "Generic MOCK visa application form (one per worker). Not any real government's form. Each field says which sources may fill it; a field with no source stays blank and is flagged 'needs info' (never guessed).",
+  "title": "Work Visa Application (MOCK FORM - SANDBOX)",
+  "fields": [
+    {"id": "surname", "label": "Surname", "section": "Applicant", "required": true, "sources": ["passport.surname"]},
+    {"id": "given_names", "label": "Given names", "section": "Applicant", "required": true, "sources": ["passport.given_names"]},
+    {"id": "date_of_birth", "label": "Date of birth", "section": "Applicant", "required": true, "sources": ["passport.date_of_birth"]},
+    {"id": "sex", "label": "Sex", "section": "Applicant", "required": false, "sources": ["passport.sex"]},
+    {"id": "nationality", "label": "Nationality", "section": "Applicant", "required": true, "sources": ["passport.nationality"]},
+    {"id": "passport_number", "label": "Passport number", "section": "Passport", "required": true, "sources": ["passport.document_number"]},
+    {"id": "passport_expiry", "label": "Passport expiry date", "section": "Passport", "required": true, "sources": ["passport.expiry_date"]},
+    {"id": "position", "label": "Position offered", "section": "Employment", "required": true, "sources": ["offer_letter.position"]},
+    {"id": "monthly_salary", "label": "Monthly salary", "section": "Employment", "required": false, "sources": ["offer_letter.monthly_salary"]},
+    {"id": "qualification", "label": "Highest qualification", "section": "Employment", "required": true, "sources": ["qualifications.qualification"]},
+    {"id": "employer_name", "label": "Employer", "section": "Sponsor", "required": true, "sources": ["offer_letter.employer"]},
+    {"id": "employer_registration", "label": "Employer registration number", "section": "Sponsor", "required": true, "sources": ["case.registration_number"]},
+    {"id": "destination_country", "label": "Destination country", "section": "Sponsor", "required": true, "sources": ["case.destination_country"]},
+    {"id": "planned_start_date", "label": "Planned start date", "section": "Sponsor", "required": true, "sources": ["case.start_date"]},
+    {"id": "photo_attached", "label": "Photo attached", "section": "Attachments", "required": true, "sources": ["photo.attached"]}
+  ]
+}

@@ -8,6 +8,11 @@ from the emails, never from this file. Leads without a seeded employer use a gen
 Besides the scripted next reply, the simulator can send test messages: natural-language
 opt-outs, an injection attempt, a guarantee request, or any custom text. Every message goes in
 through conversation.handle_inbound(), exactly like a real reply would.
+
+M5: send_documents() plays the employer sending its workers' SAMPLE documents (app/samples.py).
+Each file goes in through documents.ingest(), exactly like an upload. fixed=True sends corrected
+documents for every item that is missing or failed (a renewed passport, the missing photo, an
+offer letter with the right name), so the demo can reach "documents checked".
 (An optional LLM-played mode is listed in docs/DECISIONS.md as a possible extension.)
 """
 from __future__ import annotations
@@ -16,7 +21,7 @@ import json
 from datetime import date, timedelta
 from typing import Any
 
-from . import config, conversation, db, leads, provenance, reference_data
+from . import audit, config, conversation, db, documents, leads, provenance, reference_data, samples
 
 OPT_OUT_EXAMPLES = [
     "Please take us off your mailing list.",
@@ -120,6 +125,44 @@ def reply(lead_id: str, action: str = "script", text: str | None = None, actor: 
         raise ValueError(f"unknown simulator action '{action}' (or empty custom text)")
     outcome = conversation.handle_inbound(lead_id, body, actor=actor)
     return {"sent_as_lead": body, **outcome}
+
+
+def send_documents(lead_id: str, fixed: bool = False, actor: str = "simulator") -> dict[str, Any]:
+    """The employer sends its workers' documents. First time: the seeded sets, problems included.
+    fixed=True: corrected documents for whatever is missing, failed or mismatched."""
+    lead = leads.get(lead_id)
+    if lead is None:
+        raise KeyError(lead_id)
+    case_id = db.q1("SELECT id FROM cases WHERE lead_id=?", (lead_id,))["id"]
+    employer = documents.case_employer(case_id)
+    sent = []
+    if not fixed:
+        for w in documents.workers(case_id):
+            for doc_type, filename, data, mime in samples.document_set(w, employer):
+                res = documents.ingest(case_id, w["id"], doc_type, filename, data, mime, actor=actor)
+                sent.append({"worker": w["id"], "type": doc_type, "document": res["id"], "status": res["status"]})
+    else:
+        problems = documents.checklist(case_id)["problems"]
+        todo = {(p["worker_id"], "offer_letter" if p["type"] == "consistency" else p["type"]) for p in problems
+                if p["status"] in ("missing", "failed") or p["type"] == "consistency"}
+        for w in documents.workers(case_id):
+            for doc_type in documents.checklist_types():
+                if (w["id"], doc_type) not in todo:
+                    continue
+                if doc_type == "passport":
+                    renewed = dict(w, passport_expiry=(date.today() + timedelta(days=3650)).isoformat())
+                    data, mime = samples.passport(renewed), "application/pdf"
+                elif doc_type == "offer_letter":
+                    data, mime = samples.offer_letter(w, employer), "application/pdf"
+                elif doc_type == "qualifications":
+                    data, mime = samples.qualifications(w), "application/pdf"
+                else:
+                    data, mime = samples.photo(), "image/png"
+                filename = f"{w['id']}-{doc_type.replace('_', '-')}-corrected-SAMPLE.{'png' if doc_type == 'photo' else 'pdf'}"
+                res = documents.ingest(case_id, w["id"], doc_type, filename, data, mime, actor=actor)
+                sent.append({"worker": w["id"], "type": doc_type, "document": res["id"], "status": res["status"]})
+    audit.record(actor, "employer_sent_documents", case_id=case_id, detail={"files": len(sent), "corrected": fixed})
+    return {"case_id": case_id, "sent": sent, "checklist": documents.checklist(case_id)}
 
 
 def describe(lead_id: str) -> dict[str, Any]:

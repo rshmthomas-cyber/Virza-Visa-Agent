@@ -1,0 +1,14 @@
+{
+  "_source": "Checklist from BUILD_BRIEF.md section 10 and FAQ-04 (passport, signed offer letter, qualification certificates, recent passport-style photo). Thresholds are this prototype's choices (docs/DECISIONS.md D40-D43).",
+  "checklist": [
+    {"type": "passport", "label": "Valid passport", "formats": ["application/pdf"], "title_words": ["PASSPORT"]},
+    {"type": "offer_letter", "label": "Signed offer letter", "formats": ["application/pdf"], "title_words": ["OFFER OF EMPLOYMENT", "OFFER LETTER"]},
+    {"type": "qualifications", "label": "Qualification certificate", "formats": ["application/pdf"], "title_words": ["CERTIFICATE", "DIPLOMA", "QUALIFICATION"]},
+    {"type": "photo", "label": "Recent passport-style photo", "formats": ["image/png", "image/jpeg"], "title_words": []}
+  ],
+  "passport_min_validity_months_after_start": 6,
+  "photo_min_pixels": {"width": 240, "height": 320},
+  "min_text_characters": 40,
+  "max_file_bytes": 10485760,
+  "review_confidence_below": 0.8
+}
