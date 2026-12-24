@@ -469,6 +469,10 @@ def checklist(case_id: str) -> dict[str, Any]:
                              "label": "Name and date of birth match", "status": "failed" if cons.get(
                                  "resolved", cons["result"]) == FAIL else "needs_human", "reason": cons["reason"]})
         rows.append({"worker_id": w["id"], "worker": w["full_name"], "items": items, "consistency": cons})
+    # M6: what the visa officer asked for stays open until a reviewer records it as received.
+    for r in db.q("SELECT * FROM officer_requests WHERE case_id=? AND status='open' ORDER BY id", (case_id,)):
+        problems.append({"worker_id": None, "worker": "Visa officer", "type": "officer_request", "request_id": r["id"],
+                         "label": "Requested by the visa officer", "status": "missing", "reason": r["request"]})
     return {"case_id": case_id, "workers": rows, "problems": problems, "complete": not problems and bool(rows)}
 
 
@@ -552,6 +556,9 @@ def request_items(case_id: str) -> list[str]:
     for p in checklist(case_id)["problems"]:
         if p["status"] == "needs_human":
             continue                                   # a person is checking it; nothing to ask yet
+        if p["type"] == "officer_request":
+            lines.append(f"Requested by the visa officer: {p['reason']}")
+            continue
         what = p["label"] if p["type"] != "consistency" else "documents with matching details"
         reason = p["reason"].rstrip(".")
         lines.append(f"{p['worker']}: {what} ({reason[0].lower() + reason[1:]})")

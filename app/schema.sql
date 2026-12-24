@@ -199,6 +199,51 @@ CREATE TABLE IF NOT EXISTS form_fields (
     UNIQUE (case_id, worker_id, field)
 );
 
+-- ---------------------------------------------------------------- Officer call (M6)
+-- Slots offered to an employer, one row per offer round (a no-show starts a new round).
+CREATE TABLE IF NOT EXISTS call_offers (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id     TEXT NOT NULL,
+    round       INTEGER NOT NULL,
+    slots       TEXT NOT NULL,                     -- JSON list of ISO 8601 times (Gulf Standard Time, UTC+4)
+    created_at  TEXT NOT NULL,
+    UNIQUE (case_id, round)
+);
+
+-- The booked officer call. The idempotency key (case + round) is UNIQUE, like the outbox's, so a
+-- retry or restart can never book twice; the slot is UNIQUE among active calls (no double booking).
+CREATE TABLE IF NOT EXISTS officer_calls (
+    id               TEXT PRIMARY KEY,             -- the MockVideo booking id, e.g. MOCK-CALL-001
+    idempotency_key  TEXT NOT NULL UNIQUE,         -- <case_id>:officer_call:<round>
+    case_id          TEXT NOT NULL,
+    round            INTEGER NOT NULL,
+    slot             TEXT NOT NULL,
+    calendar_booking TEXT,
+    link             TEXT NOT NULL,                -- sandbox placeholder link (.test domain)
+    status           TEXT NOT NULL DEFAULT 'booked' CHECK (status IN ('booked', 'completed', 'needs_more_info', 'no_show')),
+    decision         TEXT,                         -- completed: approve | reject (SIMULATION)
+    outcome_by       TEXT,
+    outcome_note     TEXT,
+    booked_by        TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    outcome_at       TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS officer_calls_one_active_per_slot ON officer_calls(slot) WHERE status = 'booked';
+
+-- What the officer asked for ("needs more info"): open until a reviewer records it as received.
+CREATE TABLE IF NOT EXISTS officer_requests (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id      TEXT NOT NULL,
+    call_id      TEXT,
+    request      TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'received')),
+    requested_by TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    received_by  TEXT,
+    received_note TEXT,
+    received_at  TEXT
+);
+
 -- ---------------------------------------------------------------- Calendar and video bookings
 CREATE TABLE IF NOT EXISTS bookings (
     id          TEXT PRIMARY KEY,                  -- MOCK-CALL-001, ...

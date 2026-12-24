@@ -165,6 +165,19 @@ def send_documents(lead_id: str, fixed: bool = False, actor: str = "simulator") 
     return {"case_id": case_id, "sent": sent, "checklist": documents.checklist(case_id)}
 
 
+def choose_slot(lead_id: str, n: int = 1, actor: str = "simulator") -> dict[str, Any]:
+    """The employer picks the n-th offered officer-call slot (1-3). Booking goes through the same gate."""
+    from . import scheduling
+    lead = leads.get(lead_id)
+    if lead is None:
+        raise KeyError(lead_id)
+    case_id = db.q1("SELECT id FROM cases WHERE lead_id=?", (lead_id,))["id"]
+    slots = scheduling.offered(case_id)
+    if not 1 <= n <= len(slots):
+        raise ValueError("no such offered slot (slots are offered after the form is signed off)")
+    return scheduling.book(case_id, slots[n - 1], actor=actor)
+
+
 def describe(lead_id: str) -> dict[str, Any]:
     """Persona and conversation for the simulator page. Shows the script (the simulator's own data)."""
     lead = leads.get(lead_id)

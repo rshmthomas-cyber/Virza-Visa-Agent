@@ -24,7 +24,7 @@ from . import audit, config, db, providers, seed, workflow
 CONFIRM_WORD = "RESET"
 
 # Children before parents (foreign keys are on).
-DEMO_TABLES = ["check_overrides", "form_fields", "documents", "review_items", "qualifications", "conversations", "bookings",
+DEMO_TABLES = ["officer_requests", "officer_calls", "call_offers", "check_overrides", "form_fields", "documents", "review_items", "qualifications", "conversations", "bookings",
                "outbox", "mail_messages", "opt_outs", "cases", "leads", "workers", "employers", "audit_log"]
 
 

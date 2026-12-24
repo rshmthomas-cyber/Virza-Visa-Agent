@@ -193,3 +193,57 @@ There is no "reopen" action for a hard decline. The protection is upstream: the 
 - **Completion:** the form can be marked complete only in `documents_checked`. Every required field must have a value and be verified, confirmed or corrected; "unconfirmed" means a field still marked needs-review. Then the case moves to `form_filled`.
 - **Gate:** `test_GATE_every_form_value_comes_from_a_recorded_source` checks that each value equals one extracted from the named document or a case fact. A separate test shows the worker seed records (which know the "true" values) are never used.
 - *Why:* F9 says never invent values. Making provenance a column, and testing it, is what proves it.
+
+## M6: officer call (F10), tracking (F11) and restart
+
+**D44. A whole-form sign-off before anything goes to the officer.** High-confidence fields stay auto-verified (D43), but completing the form opens a `form_approval` item.
+- **The pause:** a second LangGraph run with one `interrupt()`, checkpointed in SQLite like D37 (`app/signoff.py`, thread `form_signoff:<case>:<round>`).
+- **Approve form:** audits `form_approved` with the reviewer's id and moves the case to `form_approved`. Only then are officer-call slots offered.
+- **Send back:** returns the case to `documents_checked`, so fields can be corrected. Completing the form again starts a new sign-off round.
+- **The form is frozen** once complete: no confirm, correct or rebuild until it is sent back.
+- **What "signed off" means:** the latest sign-off round was approved, so an old approval never covers a changed form.
+- *Why:* code verifies each field, but a person is accountable for the whole application.
+
+**D45. The officer call is booked only after qualification approval AND form sign-off, checked from the records.** `scheduling.gate()` checks for:
+- an approved qualification review item;
+- an approved current form sign-off;
+- the `call_offered` state;
+- no opt-out.
+
+It also requires that the slot was offered in this round. Every refused attempt is audited (`booking_refused`), whoever makes it (staff API, simulator, code). Setting the case state by hand does not get past it, and a test forges the state to prove that.
+
+**D46. No double booking, by the outbox's method.** Every step has an idempotency key with a UNIQUE constraint:
+- the offer, per (case, round);
+- the call, `<case>:officer_call:<round>`;
+- the emails, `<lead>:call_slots|call_confirmation|case_update:<round>`.
+
+A partial UNIQUE index allows one *active* call per slot. The mock calendar refuses a slot taken by another case and returns the same booking for a retry by the same case, so a retry or restart returns the existing call.
+- **Slots:** three working-hours slots, 10:00 or 14:00 on weekdays in Gulf Standard Time (UTC+4), labelled "GST (UTC+4)" in every message.
+- **Video link:** a `.test` placeholder.
+- **Emails:** every email goes through the outbox (opt-out, hold and output guard). The texts say the call does not decide the outcome, and never promise approval.
+- **No-show:** closes that call and offers new slots (round 2).
+
+**D47. The officer (SIMULATION) has least privilege.**
+- **Officer endpoints:** the officer role may call only `/api/me`, login/logout, health, and `/api/officer/...`. Those are a list of cases whose form is signed off, a read-only summary with the signed-off form, and recording the call outcome.
+- **Everything else returns 403:** documents, document files, the staff form view, review, leads, mail, audit, tracker. A test walks every route of the app to check this. The menu shows the officer only the officer page.
+- **Viewing is audited:** each officer view is logged (`officer_viewed_case`).
+- **Outcomes, recorded by the officer only:**
+  - completed, with the officer's simulated decision: closed approved or closed rejected, plus a neutral update email;
+  - needs more info: the request is recorded in `officer_requests`, the case returns to `documents_requested`, and the request email lists it. A reviewer records it as received (audited), then the checklist, form completion and a NEW sign-off are needed before a new call;
+  - no-show: new slots are offered.
+- **The output guard still applies:** the officer's free text goes into an email only through the outbox, so the guard can block it ("approval is guaranteed" is blocked and flagged; tested).
+
+**D48. The tracker is a view of the audit log, not a second record.**
+- **One timeline per case** (`app/tracker.py`) is built only from audit entries, so it cannot disagree with the hash chain.
+- **Each step shows:** time, phase (Discovery → Officer call), who, a plain-English line, a link to the evidence page, and the entry id and hash prefix.
+- **Who:** code; AI, when an email's recorded source is a model; person (reviewer, admin, officer) with their id; or the simulated employer.
+- **Checking it:** the page has "Check the hash chain" (`verify_chain`) and per-case CSV export (reviewer/admin, audited as `audit_exported`). The full-log CSV stays admin-only.
+
+**D49. Every pause point survives a restart; the guided demo reads its progress from the case.**
+- **The pause points and what holds them:**
+  - qualification review: LangGraph interrupt;
+  - form sign-off: LangGraph interrupt;
+  - waiting for a booking: case state, call offer and idempotency keys in SQLite;
+  - booked call: same as waiting for a booking.
+- **The restart test** drops every connection and cache between steps, as a server restart does (`workflow`, `signoff`, `providers`, `db`), and continues through a new app client. Each step resumes, a booking retry returns the same call, and every email exists once.
+- **The guided demo** (admin, `app/demo_path.py`) resets the sandbox and runs Example Corp's automatic steps. It stops at the three human steps: approve the qualification, approve the form, and the officer's outcome. It keeps no state of its own, so it also survives a restart.

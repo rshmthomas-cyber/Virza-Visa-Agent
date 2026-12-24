@@ -75,6 +75,10 @@ All tests run offline (FakeLLM, deterministic hash embedding, a temporary databa
 | `app/crypto.py` | Fernet encryption at rest for documents |
 | `app/documents.py`, `app/mrz.py` | F8: encrypted storage, reading and checks in code (MRZ check digits, expiry, type, quality, consistency, injection), checklist, request email |
 | `app/forms.py`, `data/forms/visa_form.json` | F9: MOCK visa form filled only from recorded sources; blank when unknown; reviewer confirm/correct |
+| `app/signoff.py` | Whole-form sign-off: a LangGraph run that pauses until a reviewer clicks **Approve form** (survives a restart) |
+| `app/scheduling.py` | F10: booking gate (qualification approved + form signed off), 3 GST slots, idempotent booking, confirmation email, officer outcomes, read-only officer view |
+| `app/tracker.py` | F11: one timeline per case built from the audit log; per-case CSV export |
+| `app/demo_path.py` | Admin guided demo: reset, then run Example Corp step by step, pausing at each human step |
 | `app/samples.py`, `data/rules/documents.json` | SAMPLE / SYNTHETIC documents (PDF with text layer + MRZ, PNG photo); checklist and thresholds |
 | `app/schema.sql`, `app/db.py` | SQLite schema and helpers |
 | `app/seed.py`, `data/seed/` | Synthetic personas: 21 mock LinkedIn profiles (one duplicate), 12 employers, 8 workers, 3 users |
@@ -147,6 +151,27 @@ Upload your own file with the upload form: it is encrypted before storage. Try a
 
 Keen employer **Example Corp** (`LEAD-LI-001`) has two clean workers, for the end-to-end demo.
 
+## Try it (M6)
+
+**Guided demo (for the video).** Sign in as `admin` and open **Guided demo**. Click **Start guided demo (reset)** and type `RESET`. Example Corp is then taken through the steps that need no person: import, outreach, reply, documents, form. The demo stops at each human step and links to the page where you act:
+
+1. **Approve the qualification** on **Review**. Then go back to **Guided demo** and click **Run to the next human step**.
+2. **Approve form** on **Review** (whole-form sign-off). Click **Run to the next human step** again, and the employer (simulated) books slot 1.
+3. **Record the call outcome**: sign out and sign in as `officer`. The **Officer call** page shows the read-only summary and signed-off form. Record *completed*, *needs more info* or *no-show*.
+
+**What to look at along the way:**
+- **Booking gate.** Before approval and sign-off, the case's Overview tab lists what is missing and shows no Book buttons. A direct call to the booking API answers 409 "Booking refused: …", and the refusal is in the audit log.
+- **The slots.** Three working-hours slots, labelled *Gulf Standard Time (GST, UTC+4)*. Booking one emails a confirmation with a sandbox video link (`.test`). Booking twice returns the same call.
+- **The officer's access.** The officer (MOCK-VO-001, SIMULATION) sees only the officer page. Every other page and every document file returns 403.
+- **Tracker** (link on each Leads row). The timeline runs from discovery to the officer call. Each step shows time, who (code / AI / person / employer), what happened and a link to the evidence. **Check the hash chain** re-verifies the whole audit log. **Export this case (CSV)** downloads the case's entries.
+
+**How to demo a restart.** Start the app with `run.ps1`, then stop the server (Ctrl+C) while a case waits at any pause point:
+- the qualification review;
+- the form sign-off;
+- the slot booking.
+
+Start it again with `run.ps1`. The item is still on **Review**, or the slots are still on the case's Overview, and clicking **Approve** / **Book** continues from where it stopped. No email is sent twice (check **Mail catcher**). The automated version is `tests/test_officer_call.py::test_restart_mid_case_resumes_at_every_pause_point_without_duplicate_email`.
+
 ## Who wrote this? (provable authorship)
 
 Every outgoing email is written by one function and says who wrote it:
@@ -179,8 +204,9 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 | M4 fix | An edit never approves (re-scored, then a fresh approval); AI-extracted facts labelled on the Review page | `38a15b2` | 424 |
 | D39 | Declines only on verified facts: an AI-extracted deciding fact (hard rule or score) goes to the reviewer to confirm or correct | `fa0c142` | 438 |
 | M5 | F8 documents (encrypted at rest, audited views, code checks incl. MRZ and 6-month validity, document-injection gate, checklist, request email) and F9 form filling (recorded source for every field, blank when unknown, reviewer confirm/correct) | `887e416` (tag `m5`) | 479 |
+| M6 | Whole-form sign-off, F10 officer call (booking gate, 3 GST slots, no double booking, officer least privilege, SIMULATION outcomes), F11 case tracker from the audit log with CSV export and hash-chain check, restart at every pause point, guided demo | `TBD` (tag `m6`) | 501 |
 
-F10 and F11 arrive in M6; M7 completes the brief's test cases and the evaluation report.
+M7 completes the brief's test cases and the evaluation report.
 
 ## Licence
 

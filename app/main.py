@@ -18,8 +18,8 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (audit, auth, cases, config, conversation, db, demo_reset, documents, facts, forms, leads, outreach,
-               provenance, providers, review, simulator, workflow)
+from . import (audit, auth, cases, config, conversation, db, demo_path, demo_reset, documents, facts, forms, leads,
+               outreach, provenance, providers, review, scheduling, simulator, tracker, workflow)
 
 log = logging.getLogger("visa_agent")
 
@@ -398,6 +398,108 @@ def api_form_complete(case_id: str, user: dict = Depends(auth.require_role(*STAF
         raise HTTPException(status_code=409, detail=str(e)) from None
 
 
+# ---------------------------------------------------------------- F10 officer call + F11 tracking (M6)
+@app.get("/api/cases/{case_id}/booking")
+def api_booking(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    slots = scheduling.offered(case_id)
+    return {"gate": scheduling.gate(case_id), "slots": [{"slot": x, "label": scheduling.slot_label(x)} for x in slots],
+            "timezone": scheduling.TZ_LABEL, "call": scheduling.active_call(case_id),
+            "open_requests": scheduling.open_requests(case_id)}
+
+
+class BookBody(BaseModel):
+    slot: str
+
+
+@app.post("/api/cases/{case_id}/booking")
+def api_book(case_id: str, body: BookBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    """Book the officer call on the employer's behalf. Refused (and audited) unless approved and signed off."""
+    _case_or_404(case_id)
+    try:
+        return scheduling.book(case_id, body.slot, actor=user["id"])
+    except scheduling.BookingRefused as e:
+        raise HTTPException(status_code=409, detail=f"Booking refused: {e}") from None
+
+
+class SlotBody(BaseModel):
+    n: int = 1
+
+
+@app.post("/api/simulator/{lead_id}/choose-slot")
+def api_simulator_slot(lead_id: str, body: SlotBody, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    try:
+        return simulator.choose_slot(lead_id, body.n, actor=f"simulator:{user['id']}")
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No such lead") from None
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+    except scheduling.BookingRefused as e:
+        raise HTTPException(status_code=409, detail=f"Booking refused: {e}") from None
+
+
+class NoteBody(BaseModel):
+    note: str = ""
+
+
+@app.post("/api/cases/{case_id}/officer-requests/{request_id}/received")
+def api_officer_request_received(case_id: str, request_id: int, body: NoteBody,
+                                 user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    try:
+        return scheduling.mark_received(case_id, request_id, user["id"], body.note)
+    except scheduling.OutcomeError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+# The officer (SIMULATION) has least privilege: these read-only views and the call outcome. No files,
+# no document values, no other endpoint (tests walk every route).
+@app.get("/api/officer/cases")
+def api_officer_cases(user: dict = Depends(auth.require_role("officer", "admin"))) -> list[dict[str, Any]]:
+    return scheduling.officer_cases()
+
+
+@app.get("/api/officer/cases/{case_id}")
+def api_officer_case(case_id: str, user: dict = Depends(auth.require_role("officer", "admin"))) -> dict[str, Any]:
+    try:
+        return scheduling.officer_view(case_id, user)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from None
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
+
+
+class OutcomeBody(BaseModel):
+    outcome: str                 # completed | needs_more_info | no_show
+    decision: str | None = None  # completed: approve | reject
+    request: str | None = None   # needs_more_info: what the officer needs
+    note: str = ""
+
+
+@app.post("/api/officer/cases/{case_id}/outcome")
+def api_officer_outcome(case_id: str, body: OutcomeBody, user: dict = Depends(auth.require_role("officer"))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    try:
+        return scheduling.record_outcome(case_id, body.outcome, user["id"], note=body.note, decision=body.decision,
+                                         request=body.request)
+    except scheduling.OutcomeError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+
+
+@app.get("/api/cases/{case_id}/timeline")
+def api_timeline(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    _case_or_404(case_id)
+    return tracker.summary(case_id)
+
+
+@app.get("/api/cases/{case_id}/audit.csv")
+def api_case_audit_csv(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> PlainTextResponse:
+    _case_or_404(case_id)
+    audit.record(user["id"], "audit_exported", case_id=case_id, detail={"scope": "case"})
+    return PlainTextResponse(tracker.export_csv(case_id), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="audit-{case_id}.csv"'})
+
+
 # ---------------------------------------------------------------- Admin: reset demo data
 class ResetBody(BaseModel):
     confirm: str                 # must be exactly "RESET"
@@ -423,3 +525,24 @@ def api_demo_reset(body: ResetBody, user: dict = Depends(auth.require_role("admi
 def mock_linkedin_profiles(user: dict = Depends(auth.require_role("reviewer", "admin"))) -> dict[str, Any]:
     profiles = providers.lead_source().fetch_profiles()
     return {"source": "MOCK LinkedIn (synthetic)", "count": len(profiles), "profiles": profiles}
+
+
+# ---------------------------------------------------------------- Admin: guided demo for the video
+@app.get("/api/admin/demo")
+def api_demo_status(user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    return demo_path.status()
+
+
+@app.post("/api/admin/demo/start")
+def api_demo_start(body: ResetBody, user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    if body.confirm != "RESET":
+        raise HTTPException(status_code=400, detail='Type RESET to confirm')
+    try:
+        return demo_path.start(user["id"])
+    except demo_reset.ResetDisabled as e:
+        raise HTTPException(status_code=403, detail=str(e)) from None
+
+
+@app.post("/api/admin/demo/next")
+def api_demo_next(user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    return demo_path.advance(user["id"])

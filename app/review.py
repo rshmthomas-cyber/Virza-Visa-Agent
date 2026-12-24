@@ -17,6 +17,7 @@ from . import audit, cases, db, optouts
 
 DECISIONS = {
     "qualification": {"approve": "approved", "reject": "rejected", "edit": "edited", "confirm_facts": "edited"},  # status; the decision column says which
+    "form_approval": {"approve": "approved", "send_back": "rejected"},      # M6 whole-form sign-off
     "possible_opt_out": {"resume": "approved", "confirm_opt_out": "rejected"},
     "handover": {"resolve": "approved"},
     "tough_case": {"resolve": "approved"},
@@ -136,6 +137,9 @@ def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[
         outcome.update(run)
         if run["paused_for_review"]:                # an edit was re-scored: a fresh item waits for approval
             outcome["new_item_id"] = new_item
+    elif item["kind"] == "form_approval":
+        from . import signoff                       # imported here: signoff itself uses open_item()
+        outcome.update(signoff.resume(case_id, item["payload"]["round"], {"decision": decision, "by": actor, "note": note}))
     elif item["kind"] == "possible_opt_out":
         if decision == "resume":
             cases.clear_flag(case_id, "possible_opt_out", actor=actor, detail={"item": item_id, "note": note})

@@ -2,7 +2,9 @@
 
 Slots are fixed times (10:00 and 14:00 Gulf Standard Time, UTC+4) on the next weekdays
 (Monday to Friday) after `today`, minus any slot already booked. Passing `today` makes the
-result deterministic for tests. Scheduling itself (F4) is a bonus milestone (M8).
+result deterministic for tests. A slot is booked once; booking it again for the same case returns
+the same booking (safe after a restart). M6 uses it for the officer call; employer scheduling
+(F4) is a bonus milestone (M8).
 """
 from __future__ import annotations
 
@@ -35,7 +37,10 @@ class MockCalendar:
         return list(itertools.islice((s for s in self._all_slots() if s not in booked), count))
 
     def book(self, slot: str, attendee: str, case_id: str | None = None) -> dict[str, Any]:
-        if db.q1("SELECT id FROM bookings WHERE kind='calendar' AND slot=?", (slot,)):
+        existing = db.q1("SELECT * FROM bookings WHERE kind='calendar' AND slot=?", (slot,))
+        if existing and case_id and existing["case_id"] == case_id:      # a retry by the same case: same booking
+            return {"booking_id": existing["id"], "slot": slot, "attendee": existing["attendee"]}
+        if existing:
             raise ValueError(f"Slot {slot} is already booked")
         with db.tx() as c:
             n = c.execute("SELECT COUNT(*) AS n FROM bookings WHERE kind='calendar'").fetchone()["n"] + 1

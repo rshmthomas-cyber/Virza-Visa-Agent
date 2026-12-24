@@ -17,7 +17,10 @@ or which fact), a confidence and a status:
   confirmed     a reviewer confirmed the value as shown
   corrected     a reviewer typed the right value (audited, with a note)
 The form can only be marked complete when every required field has a value and is verified,
-confirmed or corrected. Then the case moves to form_filled.
+confirmed or corrected. Then the case moves to form_filled and a whole-form sign-off opens
+(app/signoff.py): nothing goes to the officer until a reviewer clicks "Approve form" (D44).
+Once the form is complete, fields can no longer be confirmed or corrected; a reviewer who
+wants a change sends the form back first.
 """
 from __future__ import annotations
 
@@ -89,6 +92,8 @@ def _from_fact(source: str, facts: dict[str, Any], sources: dict[str, Any], thre
 def build(case_id: str) -> None:
     """Refresh every worker's form from the current documents and facts. Reviewer decisions are kept:
     a correction always; a confirmation as long as the value still comes from the same document."""
+    if cases.get(case_id)["state"] not in documents.COLLECTING_STATES:
+        return                                      # a completed / signed-off form is frozen
     threshold = documents.rules()["review_confidence_below"]
     docs = documents.current_documents(case_id)
     facts, sources = documents.verified_facts(case_id)
@@ -173,7 +178,14 @@ def _field_row(case_id: str, worker_id: str, field: str) -> dict[str, Any]:
     return row
 
 
+def _editable(case_id: str) -> None:
+    state = cases.get(case_id)["state"]
+    if state not in documents.COLLECTING_STATES:
+        raise FormError(f"the form is locked in state '{state}': send it back from the sign-off item to change it")
+
+
 def confirm(case_id: str, worker_id: str, field: str, actor: str, note: str = "") -> None:
+    _editable(case_id)
     row = _field_row(case_id, worker_id, field)
     if row["value"] is None:
         raise FormError("a blank field cannot be confirmed: correct it with a value from a document, or request it")
@@ -187,6 +199,7 @@ def confirm(case_id: str, worker_id: str, field: str, actor: str, note: str = ""
 def correct(case_id: str, worker_id: str, field: str, value: str, actor: str, note: str) -> None:
     """A reviewer types the right value. The note (e.g. which document page) is required and audited;
     the value itself stays encrypted and out of the audit log."""
+    _editable(case_id)
     row = _field_row(case_id, worker_id, field)
     value = (value or "").strip()
     if not value:
@@ -211,4 +224,6 @@ def complete(case_id: str, actor: str) -> dict[str, Any]:
         raise FormError("the form cannot be completed yet: " + "; ".join(left[:10]) + (" …" if len(left) > 10 else ""))
     cases.set_state(case_id, "form_filled", actor=actor, detail={"fields": len(_rows(case_id))})
     audit.record(actor, "form_completed", case_id=case_id, detail={"workers": len(documents.workers(case_id))})
-    return {"state": "form_filled"}
+    from . import signoff                           # M6: the whole form now waits for a reviewer's sign-off
+    started = signoff.start(case_id)
+    return {"state": "form_filled", "signoff_item": started["item_id"]}

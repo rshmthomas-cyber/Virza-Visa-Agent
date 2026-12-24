@@ -1,14 +1,19 @@
 // UI shell: one page, switched by the URL hash (#audit, #mail, ...). Plain JavaScript, no build step.
 // The server enforces roles on every API call; this file only decides what to show.
 
+// roles: who sees the page in the menu (the server still checks every call). The officer sees only
+// the officer page (least privilege, D47).
+const STAFF_ROLES = ["reviewer", "admin"];
 const PAGES = [
-  { id: "leads", title: "Leads", render: renderLeads },
-  { id: "case", title: "Case: documents & form", render: renderCase },
-  { id: "mail", title: "Mail catcher", render: renderMail },
-  { id: "simulator", title: "Employer simulator", render: renderSimulator },
-  { id: "review", title: "Reviewer dashboard", render: renderReview },
-  { id: "officer", title: "Officer simulation", milestone: "M6", text: "SIMULATION: approve, reject or ask for more information." },
-  { id: "audit", title: "Audit log", render: renderAudit },
+  { id: "leads", title: "Leads", render: renderLeads, roles: STAFF_ROLES },
+  { id: "case", title: "Case: documents, form & call", render: renderCase, roles: STAFF_ROLES },
+  { id: "tracker", title: "Case tracker", render: renderTracker, roles: STAFF_ROLES },
+  { id: "mail", title: "Mail catcher", render: renderMail, roles: STAFF_ROLES },
+  { id: "simulator", title: "Employer simulator", render: renderSimulator, roles: STAFF_ROLES },
+  { id: "review", title: "Reviewer dashboard", render: renderReview, roles: STAFF_ROLES },
+  { id: "officer", title: "Officer simulation", render: renderOfficer, roles: ["officer", "admin"] },
+  { id: "audit", title: "Audit log", render: renderAudit, roles: STAFF_ROLES },
+  { id: "demo", title: "Guided demo", render: renderDemo, roles: ["admin"] },
 ];
 
 const page = document.getElementById("page");
@@ -153,8 +158,12 @@ async function renderLeads() {
         const stop = l.opted_out ? "" : `<button class="secondary" type="button" data-stop="${esc(l.id)}">Simulate "STOP" reply</button>`;
         const qualify = l.state === "conversation" && !l.opted_out
           ? `<button class="secondary" type="button" data-qualify="${esc(l.case_id || l.id.replace("LEAD", "CASE"))}" title="Score now with the facts known so far">Qualify now</button>` : "";
-        const docs = ["documents_requested", "documents_checked", "form_filled"].includes(l.state)
-          ? `<a class="btn secondary" href="#case/${esc(l.case_id || l.id.replace("LEAD", "CASE"))}/documents">Documents &amp; form</a>` : "";
+        const cid = esc(l.case_id || l.id.replace("LEAD", "CASE"));
+        const docs = (["documents_requested", "documents_checked", "form_filled"].includes(l.state)
+          ? `<a class="btn secondary" href="#case/${cid}/documents">Documents &amp; form</a>` : "")
+          + (["form_approved", "call_offered", "officer_call_booked", "call_missed", "closed_approved", "closed_rejected"].includes(l.state)
+          ? `<a class="btn secondary" href="#case/${cid}/overview">Officer call</a>` : "")
+          + ` <a class="btn secondary" href="#tracker/${cid}">Tracker</a>`;
         return `<tr${skipped ? ' class="dim"' : ""}><td>${l.rank}</td>
           <td><details><summary><strong>${l.score}</strong></summary><ul class="reasons">${reasons}</ul></details></td>
           <td>${esc(l.full_name)}<br><span class="muted">${esc(l.email)}</span></td>
@@ -244,9 +253,10 @@ async function renderSimulator() {
 
 // Reviewer dashboard (F7): every decision here is made by a person and audited. Qualification items are
 // paused LangGraph approvals (app/workflow.py); deciding one resumes the saved workflow, even after a restart.
-const KIND_TITLE = { qualification: "Qualification", possible_opt_out: "Possible opt-out (on hold)",
+const KIND_TITLE = { qualification: "Qualification", form_approval: "Form sign-off (before anything goes to the officer)",
+  possible_opt_out: "Possible opt-out (on hold)",
   handover: "Handover: question the agent could not answer", tough_case: "Tough case" };
-const DECISION_LABEL = { approve: "Approve", reject: "Reject", edit: "Edit facts and re-score",
+const DECISION_LABEL = { approve: "Approve", send_back: "Send the form back for changes", reject: "Reject", edit: "Edit facts and re-score",
   confirm_facts: "Confirm AI-extracted fact is correct (rule then decides)", resume: "Resume (not an opt-out)",
   confirm_opt_out: "Confirm opt-out", resolve: "Mark handled" };
 const FACT_FIELDS = [["destination_country", "Destination (code)"], ["registration_number", "Registration number"],
@@ -317,9 +327,14 @@ async function renderReview() {
   box.innerHTML = data.pending.map((item) => {
     const c = item.case || {};
     const body = item.kind === "qualification" ? qualificationHtml(item.payload)
+      : item.kind === "form_approval" ? `<p>Round ${esc(item.payload.round)} · ${esc(item.payload.workers)} worker(s) ·
+          ${esc(item.payload.fields)} fields: ${esc(item.payload.auto_verified_fields)} verified by code at high confidence,
+          ${esc(item.payload.reviewed_fields)} confirmed or corrected by a reviewer.</p>
+          <p>Open the <a href="#case/${esc(item.case_id)}/form">form</a> and check it. <strong>Approve form</strong> signs the whole form off
+          under your name; only then are officer-call slots offered.</p>`
       : `<pre class="mail-body">${esc(JSON.stringify(item.payload, null, 2))}</pre>`;
     const buttons = item.decisions.filter((d) => d !== "edit").map((d) =>
-      `<button type="button" class="${d === "reject" || d === "confirm_opt_out" ? "secondary warn" : ""}" data-decide="${d}" data-item="${esc(item.id)}">${esc(DECISION_LABEL[d] || d)}</button>`).join(" ");
+      `<button type="button" class="${d === "reject" || d === "confirm_opt_out" || d === "send_back" ? "secondary warn" : ""}" data-decide="${d}" data-item="${esc(item.id)}">${esc(item.kind === "form_approval" && d === "approve" ? "Approve form" : (DECISION_LABEL[d] || d))}</button>`).join(" ");
     return `<div class="review-item" data-id="${esc(item.id)}">
       <h2>${esc(item.id)} · ${esc(KIND_TITLE[item.kind] || item.kind)}</h2>
       <p>${esc(c.company)} · ${esc(c.full_name)} · case <strong>${esc(item.case_id)}</strong> (${esc(c.state)}) · queued ${esc(item.created_at)}</p>
@@ -385,15 +400,34 @@ async function renderCase() {
   const c = list.find((x) => x.id === caseId) || {};
   try {
     if (tab === "form") { await renderFormTab(caseId); }
-    else if (tab === "overview") { renderOverviewTab(c); }
+    else if (tab === "overview") { await renderOverviewTab(c); }
     else { await renderDocumentsTab(caseId, c); }
   } catch (e) { document.getElementById("case-body").innerHTML = `<div class="card">${esc(e.message)}</div>`; }
 }
 
-function renderOverviewTab(c) {
+async function renderOverviewTab(c) {
+  const b = await (await api(`/api/cases/${c.id}/booking`)).json();
+  const call = b.call;
+  const slots = b.slots.map((x, n) => `<li>${esc(x.label)} ${b.gate.length ? "" : `<button type="button" class="secondary" data-book="${esc(x.slot)}">Book this slot</button>`}</li>`).join("");
+  const requests = b.open_requests.map((r) => `<li>${esc(r.request)} <span class="muted">(asked by ${esc(r.requested_by)})</span>
+      <button type="button" class="secondary" data-received="${r.id}">Record as received</button></li>`).join("");
   document.getElementById("case-body").innerHTML = `<div class="card"><h2>${esc(c.company)}</h2>
-    <p>Case <strong>${esc(c.id)}</strong> · state <span class="pill tpl">${esc(c.state)}</span> · lead ${esc(c.lead_id)}</p>
-    <p class="muted">The case timeline and the officer call arrive in M6. Documents and the form are on the other tabs.</p></div>`;
+    <p>Case <strong>${esc(c.id)}</strong> · state <span class="pill tpl">${esc(c.state)}</span> · lead ${esc(c.lead_id)}
+      · <a href="#tracker/${esc(c.id)}">open the tracker</a></p></div>
+    <div class="card"><h2>Officer call <span class="pill sim">SIMULATION</span></h2>
+      ${call ? `<p><span class="pill ok">booked</span> ${esc(call.id)} · ${esc(call.slot)} · <a href="${esc(call.link)}">${esc(call.link)}</a> (sandbox placeholder)</p>` : ""}
+      ${b.gate.length && !call ? `<p>Booking is not possible yet:</p><ul>${b.gate.map((g) => `<li>${esc(g)}</li>`).join("")}</ul>` : ""}
+      ${slots ? `<p>Offered slots (${esc(b.timezone)}):</p><ol>${slots}</ol>
+        <button type="button" class="secondary" id="sim-slot">Simulate: employer picks slot 1</button>` : ""}
+      ${requests ? `<h3>The officer asked for</h3><ul>${requests}</ul>` : ""}</div>`;
+  const msg = (t) => { document.getElementById("case-msg").textContent = t; };
+  const run = async (fn) => { try { await fn(); await renderCase(); } catch (e) { msg(e.message); } };
+  document.querySelectorAll("[data-book]").forEach((x) => { x.onclick = () => run(() => api(`/api/cases/${c.id}/booking`, { slot: x.dataset.book })); });
+  const sim = document.getElementById("sim-slot");
+  if (sim) { sim.onclick = () => run(() => api(`/api/simulator/${c.lead_id}/choose-slot`, { n: 1 })); }
+  document.querySelectorAll("[data-received]").forEach((x) => {
+    x.onclick = () => { const note = prompt("What was received? (required, audited)"); if (note) { run(() => api(`/api/cases/${c.id}/officer-requests/${x.dataset.received}/received`, { note })); } };
+  });
 }
 
 function checksHtml(doc) {
@@ -493,7 +527,8 @@ async function renderFormTab(caseId) {
         <ul>${form.blockers.slice(0, 12).map((b) => `<li>${esc(b)}</li>`).join("")}${form.blockers.length > 12 ? "<li>…</li>" : ""}</ul>`
         : '<p><span class="pill ok">every required field is filled and verified or confirmed</span></p>'}
       <button type="button" id="form-complete" ${form.blockers.length || form.state !== "documents_checked" ? "disabled" : ""}>Mark form complete</button>
-      <span class="muted">case state ${esc(form.state)}</span></div>${blocks || '<div class="card muted">No form yet.</div>'}`;
+      <span class="muted">case state ${esc(form.state)}</span>
+      ${form.state === "form_filled" ? '<p><span class="pill sim">waiting for the whole-form sign-off</span> on the <a href="#review">Review page</a> (Approve form). Nothing goes to the officer before that.</p>' : ""}</div>${blocks || '<div class="card muted">No form yet.</div>'}`;
   const msg = (t) => { document.getElementById("case-msg").textContent = t; };
   document.getElementById("form-complete").onclick = async () => {
     try { await api(`/api/cases/${caseId}/form/complete`, {}); await renderCase(); } catch (e) { msg(e.message); }
@@ -510,6 +545,106 @@ async function renderFormTab(caseId) {
       try { await api(`/api/cases/${caseId}/form/fields`, body); await renderCase(); } catch (e) { msg(e.message); }
     };
   });
+}
+
+// ---------------------------------------------------------------- M6: officer (SIMULATION), tracker, guided demo
+async function renderOfficer() {
+  const [, caseId] = (location.hash || "").slice(1).split("/");
+  page.innerHTML = `<div class="card"><h1>Officer simulation <span class="pill sim">SIMULATION</span></h1>
+    <p class="muted">MOCK-VO-001 "Test Officer" (fictional). Read-only: the approved case summary and the signed-off form.
+    No document files. Record the outcome of the call below.</p><div id="off-list">Loading…</div><div id="off-msg" class="muted"></div></div>
+    <div id="off-case"></div>`;
+  let list;
+  try { list = await (await api("/api/officer/cases")).json(); } catch (e) { document.getElementById("off-list").textContent = e.message; return; }
+  document.getElementById("off-list").innerHTML = list.length ? `<ul>${list.map((c) => `<li><a href="#officer/${esc(c.id)}">${esc(c.id)}</a> · ${esc(c.company)} · ${esc(c.state)}</li>`).join("")}</ul>`
+    : "<p>No signed-off cases yet.</p>";
+  if (!caseId) { return; }
+  let v;
+  try { v = await (await api(`/api/officer/cases/${caseId}`)).json(); } catch (e) { document.getElementById("off-msg").textContent = e.message; return; }
+  const call = v.calls.find((x) => x.status === "booked");
+  const rows = v.form.map((f) => `<tr><td>${esc(f.worker)}</td><td>${esc(f.label)}</td><td>${esc(f.value ?? "")}</td><td class="muted">${esc(f.source || "")}</td></tr>`).join("");
+  document.getElementById("off-case").innerHTML = `<div class="card"><h2>${esc(v.company)} · ${esc(v.case_id)}</h2>
+      <p>State <strong>${esc(v.state)}</strong> · qualification ${esc(v.qualification?.score)}/100 (${esc(v.qualification?.outcome)}),
+      approved by ${esc(v.qualification_approval?.by)} · form signed off by <strong>${esc(v.form_signoff?.by ?? "not yet")}</strong> ${esc(v.form_signoff?.at ?? "")}</p>
+      ${v.calls.map((x) => `<p>Call ${esc(x.id)} · ${esc(x.label)} · ${esc(x.status)}${x.decision ? ` (${esc(x.decision)})` : ""} · <a href="${esc(x.link)}">${esc(x.link)}</a></p>`).join("")}
+      ${call ? `<h3>Record the outcome of the call</h3><form id="outcome" class="toolbar">
+        <select name="outcome"><option value="completed">Completed</option><option value="needs_more_info">Needs more information</option><option value="no_show">No-show</option></select>
+        <select name="decision"><option value="">(decision, for completed)</option><option value="approve">Approve (SIMULATION)</option><option value="reject">Reject (SIMULATION)</option></select>
+        <input name="request" size="40" placeholder="What is needed (for more information)">
+        <input name="note" size="30" placeholder="Note (audit log)"> <button type="submit">Record</button></form>` : ""}</div>
+    <div class="card"><h2>Signed-off form (read-only)</h2><table><thead><tr><th>Worker</th><th>Field</th><th>Value</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const form = document.getElementById("outcome");
+  if (form) {
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const f = Object.fromEntries(new FormData(form));
+      try { await api(`/api/officer/cases/${caseId}/outcome`, { outcome: f.outcome, decision: f.decision || null, request: f.request || null, note: f.note });
+        await renderOfficer(); } catch (e) { document.getElementById("off-msg").textContent = e.message; }
+    };
+  }
+}
+
+const WHO_PILL = { code: "tpl", AI: "ai", person: "ok", employer: "sim" };
+
+async function renderTracker() {
+  const [, caseId] = (location.hash || "").slice(1).split("/");
+  page.innerHTML = `<div class="card"><h1>Case tracker</h1>
+    <p class="muted">One timeline per case, built only from the hash-chained audit log: when, who (code / AI / person / employer),
+    what happened, and where the evidence is.</p>
+    <div class="toolbar"><label>Case <select id="trk-pick"><option value="">Choose a case…</option></select></label>
+      <button type="button" id="trk-verify" class="secondary">Check the hash chain</button>
+      ${caseId ? `<a class="btn secondary" href="/api/cases/${esc(caseId)}/audit.csv">Export this case (CSV)</a>` : ""}
+      <a class="btn secondary" href="/api/audit/export.csv">Export full log (CSV, admin)</a><span id="trk-verify-result"></span></div></div>
+    <div id="trk-body"></div>`;
+  document.getElementById("trk-verify").onclick = async () => {
+    const out = document.getElementById("trk-verify-result");
+    try { const r = await (await api("/api/audit/verify")).json();
+      out.innerHTML = r.valid ? ` <span class="pill ok">chain intact: ${r.entries} entries</span>` : ` <span class="pill bad">broken at entry ${r.broken_at_id}</span>`;
+    } catch (e) { out.textContent = e.message; }
+  };
+  let list;
+  try { list = await (await api("/api/cases")).json(); } catch (e) { document.getElementById("trk-body").textContent = e.message; return; }
+  const pick = document.getElementById("trk-pick");
+  pick.innerHTML += list.map((c) => `<option value="${esc(c.id)}" ${c.id === caseId ? "selected" : ""}>${esc(c.id)} · ${esc(c.company)} · ${esc(c.state)}</option>`).join("");
+  pick.onchange = () => { location.hash = `#tracker/${pick.value}`; };
+  if (!caseId) { return; }
+  const t = await (await api(`/api/cases/${caseId}/timeline`)).json();
+  document.getElementById("trk-body").innerHTML = `<div class="card"><h2>${esc(t.company)} · ${esc(caseId)} · <span class="pill tpl">${esc(t.state)}</span></h2>
+    <p>Reached: ${t.phases_reached.map((p) => `<span class="pill ok">${esc(p)}</span>`).join(" → ")}</p>
+    <p class="muted">Steps by code ${t.by_who.code} · AI ${t.by_who.AI} · person ${t.by_who.person} · employer ${t.by_who.employer}</p>
+    <table><thead><tr><th>#</th><th>Time (UTC)</th><th>Phase</th><th>Who</th><th>What happened</th><th>Evidence</th></tr></thead><tbody>
+    ${t.steps.map((s) => `<tr><td class="mono">${s.id}</td><td class="mono">${esc(s.time)}</td><td>${esc(s.phase)}</td>
+      <td><span class="pill ${WHO_PILL[s.who.split(" ")[0]] || "tpl"}">${esc(s.who)}</span><div class="muted mono">${esc(s.actor)}</div></td>
+      <td>${esc(s.what)}</td><td><a href="${esc(s.evidence)}">open</a> <span class="muted mono">#${esc(s.hash)}</span></td></tr>`).join("")}
+    </tbody></table></div>`;
+}
+
+async function renderDemo() {
+  page.innerHTML = `<div class="card"><h1>Guided demo: Example Corp, discovery to officer call</h1>
+    <p class="muted">For recording the video. <strong>Start</strong> resets the sandbox (like Reset demo data) and runs the
+    automatic steps. It stops at every human step: you click Approve yourself (Review page), then log in as
+    <strong>officer</strong> to record the call. <strong>Run to the next human step</strong> continues after each one.</p>
+    <div class="toolbar"><button type="button" id="demo-start">Start guided demo (reset)</button>
+      <button type="button" class="secondary" id="demo-next">Run to the next human step</button></div>
+    <div id="demo-msg" class="muted"></div><div id="demo-steps">Loading…</div></div>`;
+  const show = (st) => {
+    document.getElementById("demo-steps").innerHTML = `<ol>${st.steps.map((s) => `<li>
+      <span class="pill ${s.done ? "ok" : s.id === st.current ? "sim" : "tpl"}">${s.done ? "done" : s.id === st.current ? (s.human ? "your turn" : "next") : "to do"}</span>
+      <span class="pill ${s.human ? "ok" : "tpl"}">${esc(s.by)}</span> ${esc(s.what)}
+      ${s.human && s.id === st.current && s.where ? ` → <a href="${esc(s.where)}">go there</a>` : ""}</li>`).join("")}</ol>
+      <p>Case ${esc(st.case_id)} · state <strong>${esc(st.state ?? "not started")}</strong>${st.finished ? ' · <span class="pill ok">finished</span>' : ""}
+      · <a href="${esc(st.tracker)}">open the tracker</a></p>`;
+  };
+  const msg = (t) => { document.getElementById("demo-msg").textContent = t; };
+  try { show(await (await api("/api/admin/demo")).json()); } catch (e) { msg(e.message); }
+  document.getElementById("demo-start").onclick = async () => {
+    if (prompt("This resets all demo data. Type RESET to start.") !== "RESET") { return; }
+    try { const st = await (await api("/api/admin/demo/start", { confirm: "RESET" })).json(); show(st); msg(`Ran: ${st.ran.join(", ") || "nothing"}`); } catch (e) { msg(e.message); }
+  };
+  document.getElementById("demo-next").onclick = async () => {
+    try { const st = await (await api("/api/admin/demo/next", {})).json(); show(st);
+      msg(st.ran.length ? `Ran: ${st.ran.join(", ")}` : "Waiting for a person: do the highlighted step first."); } catch (e) { msg(e.message); }
+  };
 }
 
 async function resetDemo() {
@@ -530,7 +665,8 @@ async function resetDemo() {
 
 function route() {
   const id = (location.hash || "#leads").slice(1).split("/")[0];
-  const p = PAGES.find((x) => x.id === id) || PAGES[0];
+  const mine = PAGES.filter((x) => !x.roles || x.roles.includes(me.role));
+  const p = mine.find((x) => x.id === id) || mine[0];
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("active", a.dataset.id === p.id));
   if (p.render) { p.render(); } else { renderPlaceholder(p); }
 }
@@ -539,7 +675,7 @@ async function start() {
   me = await (await api("/api/me")).json();
   const sim = me.simulation ? ' <span class="pill sim">SIMULATION</span>' : "";
   document.getElementById("who").innerHTML = `${esc(me.display_name)} · ${esc(me.role)}${sim}`;
-  document.getElementById("nav").innerHTML = PAGES.map((p) => `<a href="#${p.id}" data-id="${p.id}">${esc(p.title)}</a>`).join("");
+  document.getElementById("nav").innerHTML = PAGES.filter((p) => !p.roles || p.roles.includes(me.role)).map((p) => `<a href="#${p.id}" data-id="${p.id}">${esc(p.title)}</a>`).join("");
   if (me.role === "admin") {
     const reset = document.getElementById("reset");
     reset.hidden = false;

@@ -215,8 +215,9 @@ def write_email(kind: str, lead: dict[str, Any], *, seq: int = 0, profile: dict[
                 answers: list[dict[str, Any]] | None = None, client_text: str = "",
                 subject: str = "", case_id: str = "", reasons: list[str] | None = None) -> Draft:
     """Write one outbound email. kind: outreach | follow_up | reply | injection_reply | decline | next_steps |
-    documents_request. decline, next_steps (M4) and documents_request (M5) are template-only: the reasons
-    and items come from app/qualification.py and app/documents.py."""
+    documents_request | call_slots | call_confirmation | case_update. decline, next_steps (M4),
+    documents_request (M5) and the officer-call emails (M6) are template-only: the reasons, items,
+    slots and links come from code (qualification, documents, scheduling)."""
     profile = profile or {}
     task: AITask | None = None
     if kind == "outreach":
@@ -281,6 +282,43 @@ def write_email(kind: str, lead: dict[str, Any], *, seq: int = 0, profile: dict[
             Part("template", "documents request close",
                  "Please reply with the missing or corrected documents. Each document is checked when it arrives, "
                  "and a person reviews anything the checks cannot settle.")]
+        fixed_after = []
+    elif kind == "call_slots":
+        subject = f"Officer call: please choose a time ({lead['company']})"
+        items = list(reasons or [])
+        missed = bool(items) and items[0] == "MISSED"
+        items = items[1:] if missed else items
+        opening = ("We are sorry we missed you at the officer call. Here are new times. "
+                   if missed else "A human reviewer at BVS Global has approved the application form. ")
+        template_middle = [
+            Part("template", "call invitation", opening + "The next step is a short video call with the visa officer "
+                 "(SIMULATION in this sandbox). Please reply with the time that suits you:"),
+            Part("template", "slots (chosen by the calendar in code)", "\n".join(f"{n}. {t}" for n, t in enumerate(items, 1))),
+            Part("template", "timezone and authority note",
+                 "All times are Gulf Standard Time (GST, UTC+4). The call is one step of the process: the officer makes "
+                 "an independent decision afterwards, and the call itself does not decide the outcome.")]
+        fixed_after = []
+    elif kind == "call_confirmation":
+        subject = f"Officer call booked: {lead['company']}"
+        when, link = (list(reasons or []) + ["", ""])[:2]
+        template_middle = [
+            Part("template", "booking confirmation", f"Your call with the visa officer (SIMULATION) is booked for {when} "
+                 "(Gulf Standard Time, UTC+4)."),
+            Part("code", "video link (sandbox placeholder from the mock video service)",
+                 f"Video link (sandbox placeholder, not a real meeting): {link}"),
+            Part("template", "authority note",
+                 "The officer makes an independent decision after the call; the call itself does not decide the outcome. "
+                 "If the time no longer suits you, reply to this email.")]
+        fixed_after = []
+    elif kind == "case_update":
+        subject = f"Update on your work-visa applications: {lead['company']}"
+        approved = (reasons or [""])[0] == "APPROVED"
+        template_middle = [
+            Part("template", "officer outcome (recorded by the officer, SIMULATION)",
+                 "The visa officer has recorded the outcome of the call. In this sandbox simulation the officer "
+                 + ("approved the applications." if approved else "decided not to approve the applications.")),
+            Part("template", "next step", "A human consultant will contact you about the next steps." if approved else
+                 "A human consultant will contact you to explain the decision and your options.")]
         fixed_after = []
     else:
         raise ValueError(f"unknown email {kind}#{seq}")

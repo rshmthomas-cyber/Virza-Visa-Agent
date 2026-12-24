@@ -17,7 +17,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
-from app import db, providers, workflow
+from app import db, providers, signoff, workflow
 
 PASSWORDS = {"reviewer": "test-review-pw", "officer": "test-officer-pw", "admin": "test-admin-pw"}
 
@@ -35,8 +35,10 @@ def sandbox(tmp_path, monkeypatch):
     db.reset()
     providers.reset()
     workflow.reset()
+    signoff.reset()
     yield tmp_path
     workflow.reset()
+    signoff.reset()
     db.reset()
     providers.reset()
 

@@ -32,7 +32,13 @@ ALLOWED: dict[str, set[str]] = {
     "declined": set(),
     "documents_requested": {"documents_checked"},           # M5: every checklist item passed
     "documents_checked": {"documents_requested", "form_filled"},   # a new failing document re-opens collection
-    "form_filled": set(),                                    # M6 adds: human_approval ...
+    "form_filled": {"form_approved", "documents_checked"},   # reviewer signs the whole form off, or sends it back
+    "form_approved": {"call_offered"},                       # M6: slots offered automatically after sign-off
+    "call_offered": {"officer_call_booked"},
+    "officer_call_booked": {"closed_approved", "closed_rejected", "documents_requested", "call_missed"},
+    "call_missed": {"call_offered"},                         # no-show: new slots are offered
+    "closed_approved": set(),                                # SIMULATION officer decisions (terminal)
+    "closed_rejected": set(),
     OUTREACH_STOPPED: set(),
 }
 
