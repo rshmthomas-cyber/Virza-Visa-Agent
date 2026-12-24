@@ -1,32 +1,123 @@
-"""The human reviewer's queue (F7). M3 adds items; the reviewer dashboard to decide them comes in M4.
+"""The human reviewer's queue and decisions (F7). Every decision is made by a person and audited.
 
-Kinds used so far (M3; decided on the reviewer dashboard in M4):
-  handover          - the agent could not answer a question confidently; a human should reply
-  tough_case        - e.g. an injection attempt: instructions ignored, a human should look
-  possible_opt_out  - the reply might be an opt-out; all automatic email is on hold until decided
+Item kinds and the decisions a reviewer can take:
+  qualification     approve | reject | edit   - a paused LangGraph approval (app/workflow.py): the
+                                                decision resumes the saved thread, even after a restart
+  possible_opt_out  resume | confirm_opt_out  - M3 hold: no automatic email until decided
+  handover          resolve                   - the agent could not answer; a human replied or will reply
+  tough_case        resolve                   - e.g. an injection attempt was ignored; a human looked at it
+Only reviewer and admin roles can decide (enforced in app/main.py). A decided item cannot be
+decided again, so a double click or a second reviewer cannot resume a workflow twice.
 """
 from __future__ import annotations
 
 from typing import Any
 
-from . import audit, db
+from . import audit, cases, db, optouts
+
+DECISIONS = {
+    "qualification": {"approve": "approved", "reject": "rejected", "edit": "edited"},
+    "possible_opt_out": {"resume": "approved", "confirm_opt_out": "rejected"},
+    "handover": {"resolve": "approved"},
+    "tough_case": {"resolve": "approved"},
+}
+EDITABLE_FACTS = ("destination_country", "registration_number", "roles", "workers", "hiring_evidence",
+                  "start_date", "prior_visa_refusal")
 
 
-def open_item(case_id: str, kind: str, payload: dict[str, Any], actor: str = "agent") -> str:
+class ReviewError(ValueError):
+    """Unknown item, already decided, or a decision that does not fit the item."""
+
+
+def open_item(case_id: str, kind: str, payload: dict[str, Any], actor: str = "agent", thread_id: str | None = None) -> str:
     with db.tx() as c:
         n = c.execute("SELECT COUNT(*) AS n FROM review_items").fetchone()["n"] + 1
         item_id = f"REV-{n:04d}"
-        c.execute("INSERT INTO review_items(id, case_id, kind, payload, created_at) VALUES (?, ?, ?, ?, ?)",
-                  (item_id, case_id, kind, db.dumps(payload), db.now()))
+        c.execute("INSERT INTO review_items(id, case_id, kind, payload, created_at, thread_id) VALUES (?, ?, ?, ?, ?, ?)",
+                  (item_id, case_id, kind, db.dumps(payload), db.now(), thread_id))
         audit.record(actor, f"review_queued:{kind}", case_id=case_id, detail={"item": item_id})
     return item_id
+
+
+def _row(r: dict[str, Any]) -> dict[str, Any]:
+    r["payload"] = db.loads(r["payload"], {})
+    r["decisions"] = list(DECISIONS.get(r["kind"], {}))
+    return r
+
+
+def get(item_id: str) -> dict[str, Any] | None:
+    r = db.q1("SELECT * FROM review_items WHERE id=?", (item_id,))
+    return _row(r) if r else None
 
 
 def pending(case_id: str | None = None) -> list[dict[str, Any]]:
     sql, params = "SELECT * FROM review_items WHERE status='pending'", ()
     if case_id:
         sql, params = sql + " AND case_id=?", (case_id,)
-    rows = db.q(sql + " ORDER BY created_at, id", params)
-    for r in rows:
-        r["payload"] = db.loads(r["payload"], {})
-    return rows
+    return [_row(r) for r in db.q(sql + " ORDER BY created_at, id", params)]
+
+
+def decided(limit: int = 50) -> list[dict[str, Any]]:
+    return [_row(r) for r in db.q("SELECT * FROM review_items WHERE status!='pending' ORDER BY decided_at DESC, id DESC "
+                                  "LIMIT ?", (limit,))]
+
+
+def _clean_facts(facts: dict[str, Any] | None) -> dict[str, Any]:
+    out = {}
+    for k, v in (facts or {}).items():
+        if k not in EDITABLE_FACTS:
+            raise ReviewError(f"'{k}' cannot be edited")
+        if k == "roles" and isinstance(v, str):
+            v = [r.strip() for r in v.split(",") if r.strip()]
+        if k == "workers" and v not in (None, ""):
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ReviewError("workers must be a whole number") from None
+        if k in ("destination_country", "registration_number") and isinstance(v, str):
+            v = v.strip().upper() or None
+        out[k] = None if v == "" else v
+    return out
+
+
+def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[str, Any] | None = None) -> dict[str, Any]:
+    item = get(item_id)
+    if item is None:
+        raise ReviewError("no such review item")
+    if item["status"] != "pending":
+        raise ReviewError(f"{item_id} was already decided ({item['decision']} by {item['decided_by']})")
+    allowed = DECISIONS.get(item["kind"], {})
+    if decision not in allowed:
+        raise ReviewError(f"'{decision}' is not a decision for a {item['kind']} item (use {', '.join(allowed)})")
+    edited = _clean_facts(facts) if decision == "edit" else {}
+    if decision == "edit" and not edited:
+        raise ReviewError("an edit needs at least one corrected fact")
+
+    # Close the item first (as in INERA approvals.close): a second click finds it decided.
+    with db.tx() as c:
+        cur = c.execute("UPDATE review_items SET status=?, decision=?, decided_by=?, decision_note=?, decided_at=? "
+                        "WHERE id=? AND status='pending'", (allowed[decision], decision, actor, note, db.now(), item_id))
+        if not cur.rowcount:
+            raise ReviewError(f"{item_id} was already decided")
+        audit.record(actor, "review_decided", case_id=item["case_id"],
+                     detail={"item": item_id, "kind": item["kind"], "decision": decision, "note": note[:300],
+                             "edited_facts": sorted(edited)})
+
+    case_id = item["case_id"]
+    outcome: dict[str, Any] = {"item_id": item_id, "decision": decision}
+    if item["kind"] == "qualification":
+        from . import workflow                      # imported here: workflow itself uses open_item()
+        outcome.update(workflow.resume(case_id, {"decision": decision, "by": actor, "note": note, "facts": edited}))
+    elif item["kind"] == "possible_opt_out":
+        if decision == "resume":
+            cases.clear_flag(case_id, "possible_opt_out", actor=actor, detail={"item": item_id, "note": note})
+        else:
+            case = cases.get(case_id)
+            lead = db.q1("SELECT email_norm FROM leads WHERE id=?", (case["lead_id"],))
+            with db.tx() as c:
+                optouts.record(lead["email_norm"], reason="confirmed by reviewer", case_id=case_id, actor=actor)
+                c.execute("UPDATE outbox SET status='blocked', last_error='opt_out' WHERE to_addr=? AND status='pending'",
+                          (lead["email_norm"],))
+                cases.set_state(case_id, cases.OUTREACH_STOPPED, actor=actor, detail={"item": item_id})
+    outcome["state"] = cases.get(case_id)["state"]
+    return outcome

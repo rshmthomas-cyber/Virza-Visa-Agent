@@ -81,6 +81,11 @@ def set_provider(key: str, instance: Any) -> None:
 
 
 def reset() -> None:
+    """Forget every cached provider, closing any that hold resources (the Chroma store)."""
+    for instance in list(_cache.values()):
+        close = getattr(instance, "close", None)
+        if callable(close):
+            close()
     _cache.clear()
 
 

@@ -29,7 +29,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from . import audit, cases, db, knowledge, leads, memory, optouts, outreach, pii, providers, review, safety, writer
+from . import (audit, cases, db, facts, knowledge, leads, memory, optouts, outreach, pii, providers, review, safety,
+               workflow, writer)
 
 log = logging.getLogger("visa_agent.conversation")
 
@@ -185,8 +186,32 @@ def handle_inbound(lead_id: str, body: str, subject: str = "Re: work-visa suppor
     draft = writer.write_email("reply", lead, answers=answers, client_text=body, subject=subject, case_id=case["id"])
     result["reply_sent"] = _send_reply(lead, n, draft, steps, actor, note={"kind": "answer"})
     result["written_by"] = draft.source
+
+    # 6. Qualify (F6) once the employer has told us enough: decided in code, reviewed by a human.
+    result["qualification"] = _maybe_qualify(case["id"], steps)
     _finish(case["id"], key, steps, "answered", actor)
     return {**result, "state": cases.get(case["id"])["state"]}
+
+
+def _maybe_qualify(case_id: str, steps: list[dict[str, str]]) -> dict[str, Any] | None:
+    case = cases.get(case_id)
+    if case["state"] != "conversation" or outreach.HOLD_FLAG in case["flags"]:
+        return None
+    found, sources = facts.from_case(case_id, providers.llm())
+    by_ai = sorted(k for k, m in sources.items() if m.get("source") == "AI")
+    steps.append(_step("Fact extraction", "code + AI" if by_ai else "code",
+                       f"{sum(v is not None for v in found.values())}/{len(found)} facts known"
+                       + (f"; from the model: {', '.join(by_ai)}" if by_ai else "")))
+    if not facts.ready_to_qualify(found):
+        steps.append(_step("Qualification", "code", "not yet: waiting for more facts from the employer"))
+        return None
+    try:
+        out = workflow.start(case_id, found, sources)
+    except workflow.NotReady:
+        return None
+    steps.append(_step("Qualification", "code", f"score {out['score']}/100, {out['outcome']} ({out['decided_by']})"
+                       + ("; paused for the human reviewer" if out["paused_for_review"] else "")))
+    return out
 
 
 def _send_reply(lead: dict[str, Any], n: int, draft: writer.Draft, steps: list[dict[str, str]], actor: str,

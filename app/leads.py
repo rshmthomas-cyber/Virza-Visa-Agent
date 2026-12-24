@@ -165,7 +165,10 @@ def status_label(row: dict[str, Any], min_score: int = OUTREACH_MIN_SCORE) -> st
         return f"skipped – low priority (score {row['score']} < {min_score})"
     return {"lead_imported": "imported, not contacted yet", "outreach_sent": "first email sent",
             "follow_up_1": "follow-up 1 sent", "follow_up_2": "follow-up 2 sent (no more follow-ups)",
-            "conversation": "replied: in conversation", "outreach_stopped": "outreach stopped"}.get(row["state"], row["state"])
+            "conversation": "replied: in conversation", "outreach_stopped": "outreach stopped",
+            "qualification": "being qualified", "declined": "declined (reasons sent)",
+            "human_review": "waiting for the human reviewer", "documents_requested": "approved: documents requested",
+            }.get(row["state"], row["state"])
 
 
 def get(lead_id: str) -> dict[str, Any] | None:

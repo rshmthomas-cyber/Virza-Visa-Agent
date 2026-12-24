@@ -14,12 +14,17 @@ There is deliberately no method that searches across clients.
 """
 from __future__ import annotations
 
+import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import chromadb
+import chromadb.errors
 from chromadb.config import Settings
+
+log = logging.getLogger("visa_agent.vector_store")
 
 FAQ_COLLECTION = "faq_shared"
 _CLIENT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,60}[A-Za-z0-9]$")
@@ -41,6 +46,23 @@ def _check_client_id(client_id: Any) -> str:
     return client_id
 
 
+QUERY_ATTEMPTS = 3
+
+
+def _query(col, **kwargs):
+    """col.query with a short retry. Chroma occasionally reports "Error creating hnsw segment reader:
+    Nothing found on disk" when a just-written collection is read straight away; a moment later the
+    same query works. After the last attempt the error is raised to the caller, which fails safe."""
+    for attempt in range(1, QUERY_ATTEMPTS + 1):
+        try:
+            return col.query(**kwargs)
+        except chromadb.errors.ChromaError as e:
+            if attempt == QUERY_ATTEMPTS:
+                raise
+            log.warning("Chroma query failed (%s), retrying (%d/%d)", type(e).__name__, attempt, QUERY_ATTEMPTS)
+            time.sleep(0.25 * attempt)
+
+
 def client_collection_name(client_id: str) -> str:
     return "client_" + _check_client_id(client_id)
 
@@ -53,6 +75,16 @@ class ChromaStore:
         self._ef = embedding_function
         self._client = chromadb.PersistentClient(path=str(path / embedding_name),
                                                  settings=Settings(anonymized_telemetry=False))
+
+    def close(self) -> None:
+        """Release this client's Chroma system (file handles, segment readers). Safe to call twice.
+        Without this, many short-lived stores in one process (the test suite) pile up open systems."""
+        client, self._client = getattr(self, "_client", None), None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:                      # closing must never break a reset
+                log.warning("Chroma client close failed", exc_info=True)
 
     def _collection(self, name: str):
         return self._client.get_or_create_collection(name=name, embedding_function=self._ef,
@@ -81,7 +113,7 @@ class ChromaStore:
     def search_faq(self, query: str, k: int = 3) -> list[dict[str, Any]]:
         """Best FAQ answers for the query, one per FAQ id, nearest first."""
         col = self._collection(FAQ_COLLECTION)
-        res = col.query(query_texts=[query], n_results=min(k * 4, max(col.count(), 1)))
+        res = _query(col, query_texts=[query], n_results=min(k * 4, max(col.count(), 1)))
         out, seen = [], set()
         for m, d, matched in zip(res["metadatas"][0], res["distances"][0], res["documents"][0]):
             if m["faq_id"] in seen:
@@ -116,7 +148,10 @@ class ChromaStore:
         col = self._collection(client_collection_name(client_id))
         if col.count() == 0:
             return []
-        res = col.query(query_texts=[query], n_results=min(k, col.count()), where={"client_id": client_id})
+        try:
+            res = _query(col, query_texts=[query], n_results=min(k, col.count()), where={"client_id": client_id})
+        except chromadb.errors.ChromaError:
+            return []                                  # no context is safe; never another client's data
         out = []
         for doc_id, text, meta, dist in zip(res["ids"][0], res["documents"][0], res["metadatas"][0], res["distances"][0]):
             if meta.get("client_id") != client_id:

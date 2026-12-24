@@ -16,11 +16,14 @@ docs/DECISIONS.md D25); the evaluation report (M7) re-measures them.
 """
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
 from . import providers, reference_data
 from .llm import LLMError
+
+log = logging.getLogger("visa_agent.knowledge")
 
 # embedding -> (answer at or below, ask the LLM up to). Hash is the offline test embedding.
 THRESHOLDS = {"onnx": (0.40, 0.60), "gemini": (0.30, 0.45), "hash": (0.35, 0.50)}
@@ -63,7 +66,12 @@ def answer_question(question: str) -> dict[str, Any]:
                     "answer": faq["answer"], "distance": 0.0, "how": "policy rule"}
 
     store = providers.vector_store()
-    hits = store.search_faq(question, k=1)
+    try:
+        hits = store.search_faq(question, k=1)
+    except Exception:                                   # vector store unavailable: a human answers instead
+        log.exception("FAQ search failed; handing the question over")
+        return {"question": question, "status": "handover", "faq_id": None, "answer": None, "distance": None,
+                "how": "FAQ search unavailable"}
     if not hits:
         return {"question": question, "status": "handover", "faq_id": None, "answer": None, "distance": None,
                 "how": "no FAQ loaded"}

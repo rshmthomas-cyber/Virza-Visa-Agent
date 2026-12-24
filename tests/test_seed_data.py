@@ -18,9 +18,9 @@ RESERVED_EMAIL = re.compile(r"@(example\.com|[a-z0-9-]+\.example|[a-z0-9-]+\.tes
 
 
 def test_mock_linkedin_has_20_profiles_with_exactly_one_duplicate():
-    assert len(PROFILES) == 20
+    assert len(PROFILES) == 21
     normalised = [p["email"].strip().lower() for p in PROFILES]
-    assert len(set(normalised)) == 19
+    assert len(set(normalised)) == 20
     assert normalised.count("hr@example.com") == 2
     assert PROFILES[0]["profile_id"] == "MOCK-LI-001" and PROFILES[0]["full_name"] == "Test HR Manager"
 
@@ -48,7 +48,7 @@ def test_seed_values_come_only_from_rules_json():
     for e in EMPLOYERS:
         f = e["facts"]
         assert f["destination_country"] in supported | unsupported_codes
-        assert f["occupation"] in approved | set(RULES["unapproved_examples"])
+        assert set(f["roles"]) <= approved | set(RULES["unapproved_examples"])
         assert pattern.match(f["registration_number"]) or f["registration_number"] in RULES["registration_number"]["invalid_examples"]
     for w in WORKERS:
         assert w["occupation"] in approved
@@ -70,7 +70,7 @@ def test_every_required_persona_is_present():
 def test_two_similar_clients_for_the_isolation_gate():
     a, b = (next(e for e in EMPLOYERS if e["employer_id"] == i) for i in ("MOCK-EMP-004", "MOCK-EMP-005"))
     assert a["company"].split()[:3] == b["company"].split()[:3]
-    assert a["facts"]["occupation"] == b["facts"]["occupation"]
+    assert a["facts"]["roles"] == b["facts"]["roles"]
     assert a["facts"]["destination_country"] == b["facts"]["destination_country"]
     assert a["private_marker"] != b["private_marker"]
 

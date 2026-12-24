@@ -213,8 +213,9 @@ def _reply_task(lead: dict[str, Any], client_text: str, answers: list[dict[str, 
 # ---------------------------------------------------------------- The one function
 def write_email(kind: str, lead: dict[str, Any], *, seq: int = 0, profile: dict[str, Any] | None = None,
                 answers: list[dict[str, Any]] | None = None, client_text: str = "",
-                subject: str = "", case_id: str = "") -> Draft:
-    """Write one outbound email. kind: outreach | follow_up | reply | injection_reply."""
+                subject: str = "", case_id: str = "", reasons: list[str] | None = None) -> Draft:
+    """Write one outbound email. kind: outreach | follow_up | reply | injection_reply | decline | next_steps.
+    decline and next_steps (M4) are template-only: the reasons come from app/qualification.py."""
     profile = profile or {}
     task: AITask | None = None
     if kind == "outreach":
@@ -245,6 +246,28 @@ def write_email(kind: str, lead: dict[str, Any], *, seq: int = 0, profile: dict[
     elif kind == "injection_reply":
         subject = subject or "Re: work-visa support"
         template_middle = [Part("template", "safe fixed reply to an injection attempt", INJECTION_REPLY)]
+        fixed_after = []
+    elif kind == "decline":
+        subject = f"Your work-visa enquiry: {lead['company']}"
+        template_middle = [
+            Part("template", "decline opening",
+                 "Thank you for your interest in working with BVS Global. After checking the details you shared "
+                 "against our service rules, we are not able to take this request forward, for these reasons:"),
+            Part("template", "reasons (written by the qualification rules in code)",
+                 "\n".join(f"- {r}" for r in (reasons or ["The request does not meet our service rules."]))),
+            Part("template", "decline close",
+                 "If any of these details change, reply to this email and we will gladly check again.")]
+        fixed_after = []
+    elif kind == "next_steps":
+        subject = f"Next steps: work-visa applications for {lead['company']}"
+        docs = next(f["answer"] for f in reference_data.load_faq() if f["id"] == "FAQ-04")
+        template_middle = [
+            Part("template", "approval notice",
+                 "Thank you. A human reviewer at BVS Global has reviewed your enquiry, and we can now start preparing "
+                 "the applications. The next step is collecting these documents for each worker:"),
+            Part("faq", "FAQ-04 (verified FAQ answer, copied word for word)", docs),
+            Part("template", "authority note",
+                 "The final decision on each visa is made by the authority. We will confirm each step by email.")]
         fixed_after = []
     else:
         raise ValueError(f"unknown email {kind}#{seq}")

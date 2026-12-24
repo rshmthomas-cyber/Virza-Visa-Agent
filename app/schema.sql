@@ -128,7 +128,10 @@ CREATE TABLE IF NOT EXISTS qualifications (
     outcome      TEXT NOT NULL,                    -- declined | human_review | qualified
     checks       TEXT NOT NULL,                    -- JSON: each check's points and result
     reasons      TEXT NOT NULL,                    -- JSON: plain-English reasons
-    created_at   TEXT NOT NULL
+    created_at   TEXT NOT NULL,
+    facts        TEXT,                             -- JSON: the facts used, each with its source (code/AI/reviewer)
+    decided_by   TEXT,                             -- hard_decline | escalation | score
+    actor        TEXT                              -- who ran it (agent, or the reviewer for an edit)
 );
 
 CREATE TABLE IF NOT EXISTS review_items (
@@ -140,7 +143,9 @@ CREATE TABLE IF NOT EXISTS review_items (
     decided_by   TEXT,
     decision_note TEXT,
     created_at   TEXT NOT NULL,
-    decided_at   TEXT
+    decided_at   TEXT,
+    decision     TEXT,                             -- approve | reject | edit | resume | confirm_opt_out | resolve
+    thread_id    TEXT                              -- LangGraph thread of a paused approval (qualification)
 );
 
 -- ---------------------------------------------------------------- Documents and forms

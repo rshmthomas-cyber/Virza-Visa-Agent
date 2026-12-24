@@ -19,7 +19,7 @@ import shutil
 from datetime import datetime, timezone
 from typing import Any
 
-from . import audit, config, db, providers, seed
+from . import audit, config, db, providers, seed, workflow
 
 CONFIRM_WORD = "RESET"
 
@@ -58,6 +58,7 @@ def reset_demo(actor: str) -> dict[str, Any]:
 
     # 3. Client memory in the vector store.
     collections = providers.vector_store().drop_all_client_memory()
+    workflow.clear_checkpoints()                 # paused LangGraph approvals belong to the old cases
 
     # 4. The new chain starts with the reset itself, then the reseed (which audits itself).
     summary = {"archived_audit_to": archive.name, "previous_chain": previous,

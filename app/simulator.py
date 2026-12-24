@@ -50,7 +50,12 @@ def _facts_sentence(persona: dict[str, Any]) -> str:
     f = persona["facts"]
     rules = reference_data.load_rules()
     country = reference_data.country_name(f["destination_country"], rules) or {"IN": "India"}.get(f["destination_country"], f["destination_country"])
-    workers = f"{f['workers']} {_plural(f['occupation'])}" if f["workers"] else f"some {_plural(f['occupation'])} (not sure how many yet)"
+    roles = [_plural(r) for r in f["roles"]]
+    role_text = roles[0] if len(roles) == 1 else ", ".join(roles[:-1]) + " and " + roles[-1]
+    if len(roles) == 1:
+        workers = f"{f['workers']} {role_text}" if f["workers"] else f"some {role_text} (not sure how many yet)"
+    else:
+        workers = f"{f['workers']} workers ({role_text})" if f["workers"] else f"some {role_text} (not sure how many yet)"
     start = ((date.today() + timedelta(days=f["start_in_days"])).isoformat() if f["start_in_days"] is not None
              else None)
     parts = [f"We are hiring {workers} for {country}."]

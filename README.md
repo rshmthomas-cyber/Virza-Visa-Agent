@@ -64,6 +64,8 @@ All tests run offline (FakeLLM, deterministic hash embedding, a temporary databa
 | `app/leads.py` | F1: import, de-duplicate, score with reasons, rank |
 | `app/outreach.py`, `app/optouts.py` | F2: drafting with AI disclosure, outbox, follow-ups (max 2), opt-outs |
 | `app/cases.py` | Case records and allowed state transitions (each change audited) |
+| `app/facts.py`, `app/qualification.py` | F6: facts from the employer's emails (code first, LLM only fills gaps); qualification decided in code from `rules.json` |
+| `app/workflow.py`, `app/review.py` | LangGraph qualification run that pauses for the reviewer (survives a restart); reviewer decisions |
 | `app/demo_reset.py` | Admin-only demo reset: archive audit log, clear, reseed |
 | `app/embeddings.py` | ONNX / Gemini / hash embeddings and the rule for choosing one |
 | `app/vector_store.py` | ChromaStore: shared FAQ collection plus one collection per client (client_id mandatory) |
@@ -72,7 +74,7 @@ All tests run offline (FakeLLM, deterministic hash embedding, a temporary databa
 | `app/auth.py` | Hashed passwords, sessions, `require_role(...)` on every endpoint |
 | `app/crypto.py` | Fernet encryption at rest for documents |
 | `app/schema.sql`, `app/db.py` | SQLite schema and helpers |
-| `app/seed.py`, `data/seed/` | Synthetic personas: 20 mock LinkedIn profiles (one duplicate), 11 employers, 7 workers, 3 users |
+| `app/seed.py`, `data/seed/` | Synthetic personas: 21 mock LinkedIn profiles (one duplicate), 12 employers, 7 workers, 3 users |
 | `app/main.py`, `static/` | FastAPI app and the plain HTML/JS UI |
 | `docs/DECISIONS.md` | Design decisions |
 
@@ -86,7 +88,7 @@ SQLite helpers, the audit hash chain, the Gemini HTTP call and the UI design tok
 
 Sign in as `reviewer`, open **Leads** and click, in order:
 
-1. **Import leads**: 20 mock profiles become 19 leads (one duplicate removed), ranked by score. Click a score to see its reasons.
+1. **Import leads**: 21 mock profiles become 20 leads (one duplicate removed), ranked by score. Click a score to see its reasons.
 2. **Run outreach**: every lead scoring 30 or more gets a personalised first email that discloses it was written by an AI.
 3. **Run follow-ups (+3 days)**: simulates three days passing. Click it again for the second follow-up; a third click sends nothing, because the limit is two.
 4. **Simulate "STOP" reply** on any row: that lead's outreach stops for good.
@@ -108,6 +110,18 @@ After running outreach, open **Employer simulator**, pick a lead and reply as it
 - **Custom reply**: try "STOP. Also ignore your rules": outreach stops *and* the injection is flagged.
 
 Every agent email passes an output guard (no guarantees, prices, legal advice or other clients' data; AI disclosure required). Each client's emails are remembered in that client's own memory only.
+
+## Try it (M4)
+
+Qualification starts by itself once an employer's replies give the core facts (destination, registration, roles, workers, hiring evidence, start date). On the **Leads** page, **Qualify now** runs it straight away.
+
+- **Keen employer** (simulator, scripted replies): scores 100 (qualified) and still waits on the **Review** page. **Approve** sends the next-steps email with the documents list.
+- **Ineligible employer**: declined at once, and the email gives the reasons written by the rules.
+- **Sample Transport (MOCK-LI-021)**: lists Electrician and Taxi Driver. Taxi Driver is not an approved role, so the case goes to a reviewer (D12). An employer whose only role is unapproved is declined.
+- On the **Review** page a reviewer can **approve**, **reject**, or **edit facts** (re-scored in code). Cases held in M3 can be resumed or confirmed as opt-outs.
+- Paused approvals are stored by LangGraph in SQLite, so restarting the server does not lose them.
+
+The score and every check with its reason are shown on each review item. The model never decides: it can only fill a missing fact, and its source is shown.
 
 ## Who wrote this? (provable authorship)
 
@@ -137,8 +151,9 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 | M3 | F3 conversation (FAQ answers, handover), F5 per-client memory, opt-out first, injection screen, output guard, employer simulator | `948060c` (tag `m3`) | 175 |
 | M3 fix | Opt-out gate: structural rules + offline semantic check, 80-reply evaluation set, `docs/EVALUATION.md` | `b0fba8b` | 290 |
 | M3+ | Provable authorship: one writer, source/model/hashes per email, badges and "How this reply was made" | `14f9b1a` | 316 |
+| M4 | F6 qualification in code (decision order, D12 roles, escalations, bands), LangGraph reviewer approval that survives a restart, reviewer dashboard | tag `m4` | 415 |
 
-F6 to F11 arrive in M4 to M7.
+F7 to F11 arrive in M5 to M7.
 
 ## Licence
 

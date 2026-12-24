@@ -9,7 +9,9 @@ States so far (brief section 7):
   lead_imported -> outreach_sent -> follow_up_1 -> follow_up_2   (at most two follow-ups)
   any outreach state -> conversation    (the lead replied)
   ANY state -> outreach_stopped         (opt-out: terminal for outreach)
-Later milestones add qualification, review, documents, forms and the officer call.
+  conversation -> qualification -> declined | human_review       (M4, decided in code: app/qualification.py)
+  human_review -> documents_requested | declined                 (M4, the reviewer decides: app/workflow.py)
+Later milestones add documents, forms and the officer call.
 """
 from __future__ import annotations
 
@@ -24,7 +26,11 @@ ALLOWED: dict[str, set[str]] = {
     "outreach_sent": {"follow_up_1", "conversation"},
     "follow_up_1": {"follow_up_2", "conversation"},
     "follow_up_2": {"conversation"},
-    "conversation": set(),               # M3/M4 add: qualification ...
+    "conversation": {"qualification"},
+    "qualification": {"declined", "human_review"},
+    "human_review": {"documents_requested", "declined"},
+    "declined": set(),
+    "documents_requested": set(),        # M5 adds: documents_checked ...
     OUTREACH_STOPPED: set(),
 }
 
@@ -92,3 +98,16 @@ def add_flag(case_id: str, flag: str, detail: Any = None, actor: str = "agent") 
             flags.append(flag)
             c.execute("UPDATE cases SET flags=?, updated_at=? WHERE id=?", (db.dumps(flags), db.now(), case_id))
     audit.record(actor, f"flag:{flag}", case_id=case_id, detail=detail)
+
+
+def clear_flag(case_id: str, flag: str, actor: str, detail: Any = None) -> bool:
+    """Remove a flag, only by an explicit (audited) decision, e.g. a reviewer resuming a held case."""
+    with db.tx() as c:
+        row = c.execute("SELECT flags FROM cases WHERE id=?", (case_id,)).fetchone()
+        flags = db.loads(row["flags"], []) if row else []
+        if flag not in flags:
+            return False
+        flags.remove(flag)
+        c.execute("UPDATE cases SET flags=?, updated_at=? WHERE id=?", (db.dumps(flags), db.now(), case_id))
+        audit.record(actor, f"flag_cleared:{flag}", case_id=case_id, detail=detail)
+    return True

@@ -18,7 +18,8 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audit, auth, config, conversation, db, demo_reset, leads, outreach, provenance, providers, simulator
+from . import (audit, auth, cases, config, conversation, db, demo_reset, facts, leads, outreach, provenance,
+               providers, review, simulator, workflow)
 
 log = logging.getLogger("visa_agent")
 
@@ -212,6 +213,55 @@ def api_simulator_reply(lead_id: str, body: SimulatorBody,
         raise HTTPException(status_code=404, detail="No such lead") from None
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+# ---------------------------------------------------------------- F6 qualification + F7 reviewer dashboard
+class DecisionBody(BaseModel):
+    decision: str                       # approve | reject | edit | resume | confirm_opt_out | resolve
+    note: str = ""
+    facts: dict[str, Any] | None = None
+
+
+def _with_case(item: dict[str, Any]) -> dict[str, Any]:
+    row = db.q1("SELECT c.state, c.flags, l.company, l.full_name, l.email_norm, l.id AS lead_id FROM cases c "
+                "JOIN leads l ON l.id = c.lead_id WHERE c.id=?", (item["case_id"],)) or {}
+    return {**item, "case": row}
+
+
+@app.get("/api/review")
+def api_review(user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    """The reviewer queue: pending items (with their case) and recent decisions."""
+    return {"pending": [_with_case(i) for i in review.pending()], "decided": [_with_case(i) for i in review.decided()]}
+
+
+@app.post("/api/review/{item_id}/decide")
+def api_review_decide(item_id: str, body: DecisionBody,
+                      user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    try:
+        return review.decide(item_id, body.decision, actor=user["id"], note=body.note, facts=body.facts)
+    except review.ReviewError as e:
+        raise HTTPException(status_code=409 if "already decided" in str(e) else 400, detail=str(e)) from None
+
+
+@app.post("/api/cases/{case_id}/qualify")
+def api_qualify(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
+    """Qualify now with the facts known so far (unknown facts score 0, "not provided")."""
+    if cases.get(case_id) is None:
+        raise HTTPException(status_code=404, detail="No such case")
+    found, sources = facts.from_case(case_id, providers.llm())
+    try:
+        return workflow.start(case_id, found, sources, actor=user["id"])
+    except workflow.NotReady as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
+
+
+@app.get("/api/cases/{case_id}/qualification")
+def api_qualification(case_id: str, user: dict = Depends(auth.require_role(*STAFF))) -> list[dict[str, Any]]:
+    rows = db.q("SELECT * FROM qualifications WHERE case_id=? ORDER BY id", (case_id,))
+    for r in rows:
+        for k in ("checks", "reasons", "facts"):
+            r[k] = db.loads(r[k], None)
+    return rows
 
 
 # ---------------------------------------------------------------- Admin: reset demo data

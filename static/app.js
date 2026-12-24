@@ -6,7 +6,7 @@ const PAGES = [
   { id: "case", title: "Case detail", milestone: "M6", text: "One case's timeline, current state and audit entries." },
   { id: "mail", title: "Mail catcher", render: renderMail },
   { id: "simulator", title: "Employer simulator", render: renderSimulator },
-  { id: "review", title: "Reviewer dashboard", milestone: "M4", text: "Approve, reject or edit qualified leads and tough cases." },
+  { id: "review", title: "Reviewer dashboard", render: renderReview },
   { id: "documents", title: "Documents", milestone: "M5", text: "Upload SAMPLE documents, checklist status, expired and missing flags." },
   { id: "form", title: "Form view", milestone: "M5", text: "Visa form fields with source document, confidence and flags." },
   { id: "officer", title: "Officer simulation", milestone: "M6", text: "SIMULATION: approve, reject or ask for more information." },
@@ -153,12 +153,14 @@ async function renderLeads() {
             : `<button class="secondary" type="button" data-send="${esc(l.id)}">Send outreach</button>`;
         }
         const stop = l.opted_out ? "" : `<button class="secondary" type="button" data-stop="${esc(l.id)}">Simulate "STOP" reply</button>`;
+        const qualify = l.state === "conversation" && !l.opted_out
+          ? `<button class="secondary" type="button" data-qualify="${esc(l.case_id || l.id.replace("LEAD", "CASE"))}" title="Score now with the facts known so far">Qualify now</button>` : "";
         return `<tr${skipped ? ' class="dim"' : ""}><td>${l.rank}</td>
           <td><details><summary><strong>${l.score}</strong></summary><ul class="reasons">${reasons}</ul></details></td>
           <td>${esc(l.full_name)}<br><span class="muted">${esc(l.email)}</span></td>
           <td>${esc(l.company)}<br><span class="muted">client ${esc(l.employer_id)}</span></td>
           <td>${state}${flags}</td><td>${l.follow_ups_sent ?? 0} / 2</td>
-          <td>${send} ${stop}</td></tr>`;
+          <td>${send} ${qualify} ${stop}</td></tr>`;
       }).join("") || '<tr><td colspan="7">No leads yet. Click "Import leads".</td></tr>';
       tbody.querySelectorAll("[data-send]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.send}/outreach`, {}); });
       tbody.querySelectorAll("[data-override]").forEach((b) => {
@@ -167,6 +169,7 @@ async function renderLeads() {
           if (ok) { act(`/api/leads/${b.dataset.override}/outreach`, { override: true }); }
         };
       });
+      tbody.querySelectorAll("[data-qualify]").forEach((b) => { b.onclick = () => act(`/api/cases/${b.dataset.qualify}/qualify`, {}); });
       tbody.querySelectorAll("[data-stop]").forEach((b) => { b.onclick = () => act(`/api/leads/${b.dataset.stop}/inbound`, { body: "STOP" }); });
     } catch (e) { tbody.innerHTML = `<tr><td colspan="7">${esc(e.message)}</td></tr>`; }
   }
@@ -225,7 +228,8 @@ async function renderSimulator() {
             : r.on_hold ? '<span class="pill sim">possible opt-out: on hold for the reviewer</span>'
             : r.injection ? '<span class="pill bad">injection ignored and flagged</span>' : '<span class="pill ok">handled</span>';
           const by = r.written_by ? ` · reply written by: ${esc(r.written_by)}` : "";
-          await loadLead(`${outcome} · state ${esc(r.state)} · reply sent: ${r.reply_sent ? "yes" : "no"}${answers ? ` · answers: ${esc(answers)}` : ""}${by}`);
+          const q = r.qualification ? ` · qualification: score ${r.qualification.score}, ${esc(r.qualification.outcome)}${r.qualification.paused_for_review ? " (waiting for the reviewer)" : ""}` : "";
+          await loadLead(`${outcome} · state ${esc(r.state)} · reply sent: ${r.reply_sent ? "yes" : "no"}${answers ? ` · answers: ${esc(answers)}` : ""}${by}${q}`);
         } catch (e) { await loadLead(esc(e.message)); }
       };
       document.getElementById("sim-script").onclick = () => send("script");
@@ -236,6 +240,104 @@ async function renderSimulator() {
     } catch (e) { box.textContent = e.message; }
   }
   await loadLead();
+}
+
+// Reviewer dashboard (F7): every decision here is made by a person and audited. Qualification items are
+// paused LangGraph approvals (app/workflow.py); deciding one resumes the saved workflow, even after a restart.
+const KIND_TITLE = { qualification: "Qualification", possible_opt_out: "Possible opt-out (on hold)",
+  handover: "Handover: question the agent could not answer", tough_case: "Tough case" };
+const DECISION_LABEL = { approve: "Approve", reject: "Reject", edit: "Edit facts and approve", resume: "Resume (not an opt-out)",
+  confirm_opt_out: "Confirm opt-out", resolve: "Mark handled" };
+const FACT_FIELDS = [["destination_country", "Destination (code)"], ["registration_number", "Registration number"],
+  ["roles", "Roles (comma separated)"], ["workers", "Workers"], ["hiring_evidence", "Hiring evidence"],
+  ["start_date", "Start date (YYYY-MM-DD)"], ["prior_visa_refusal", "Prior visa refusal"]];
+
+function sourceTag(src) {
+  if (!src) { return '<span class="muted">not provided</span>'; }
+  const kind = src.source === "AI" ? "ai" : "tpl";
+  const extra = src.source === "AI" ? ` · confidence ${src.confidence}` : src.source === "reviewer" ? ` · ${esc(src.by)}` : "";
+  return `<span class="pill ${kind}" title="${esc(src.evidence || "")}">${esc(src.source)}${extra}</span>`;
+}
+
+function qualificationHtml(p) {
+  const outcomePill = p.outcome === "qualified" ? "ok" : p.outcome === "declined" ? "bad" : "sim";
+  const checks = (p.checks || []).map((c) => `<tr><td>${esc(c.check.replace(/_/g, " "))}</td><td>${c.points}/${c.max}</td>
+      <td><span class="pill ${c.result === "pass" ? "ok" : c.result === "fail" ? "bad" : "tpl"}">${esc(c.result)}</span></td><td>${esc(c.reason)}</td></tr>`).join("");
+  const facts = FACT_FIELDS.map(([k, label]) => {
+    const v = (p.facts || {})[k];
+    return `<tr><td>${esc(label)}</td><td>${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}</td><td>${sourceTag((p.sources || {})[k])}</td></tr>`;
+  }).join("");
+  return `<p><strong>Score ${p.score}/100</strong> · <span class="pill ${outcomePill}">${esc(p.outcome)}</span>
+      · decided by <strong>${esc(p.decided_by)}</strong> (code: app/qualification.py)</p>
+    <ul class="reasons">${(p.reasons || []).slice(0, 1 + (p.escalations || []).length).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+    <table class="steps"><thead><tr><th>Check</th><th>Points</th><th>Result</th><th>Reason</th></tr></thead><tbody>${checks}</tbody></table>
+    <h3>Facts used</h3>
+    <table class="steps"><thead><tr><th>Fact</th><th>Value</th><th>Source</th></tr></thead><tbody>${facts}</tbody></table>`;
+}
+
+function editFormHtml(item) {
+  const f = item.payload.facts || {};
+  return `<details class="how"><summary>Edit facts (re-scored by the same code)</summary><div class="edit-grid">
+    ${FACT_FIELDS.map(([k, label]) => {
+      const v = Array.isArray(f[k]) ? f[k].join(", ") : f[k] ?? "";
+      if (k === "prior_visa_refusal") {
+        return `<label>${esc(label)} <input type="checkbox" data-fact="${k}" ${f[k] ? "checked" : ""}></label>`;
+      }
+      if (k === "hiring_evidence") {
+        return `<label>${esc(label)} <select data-fact="${k}">${["", "offer_letter", "approved_headcount"].map((o) =>
+          `<option value="${o}" ${o === (f[k] || "") ? "selected" : ""}>${o || "(none)"}</option>`).join("")}</select></label>`;
+      }
+      return `<label>${esc(label)} <input data-fact="${k}" value="${esc(v)}"></label>`;
+    }).join("")}</div>
+    <button type="button" class="secondary" data-decide="edit" data-item="${esc(item.id)}">Save edits and approve</button></details>`;
+}
+
+async function renderReview() {
+  page.innerHTML = `<div class="card"><h1>Reviewer dashboard</h1>
+    <p class="muted">Qualification is decided in code; a person approves before any visa work starts. Approvals are paused
+    LangGraph workflows and survive a restart. Every decision is recorded in the audit log under your name.</p>
+    <div id="review-result" class="muted"></div><div id="pending">Loading…</div></div>
+    <div class="card"><h2>Recent decisions</h2><div id="decided"></div></div>`;
+  let data;
+  try { data = await (await api("/api/review")).json(); } catch (e) { document.getElementById("pending").textContent = e.message; return; }
+  const box = document.getElementById("pending");
+  box.innerHTML = data.pending.map((item) => {
+    const c = item.case || {};
+    const body = item.kind === "qualification" ? qualificationHtml(item.payload)
+      : `<pre class="mail-body">${esc(JSON.stringify(item.payload, null, 2))}</pre>`;
+    const buttons = item.decisions.filter((d) => d !== "edit").map((d) =>
+      `<button type="button" class="${d === "reject" || d === "confirm_opt_out" ? "secondary warn" : ""}" data-decide="${d}" data-item="${esc(item.id)}">${esc(DECISION_LABEL[d] || d)}</button>`).join(" ");
+    return `<div class="review-item" data-id="${esc(item.id)}">
+      <h2>${esc(item.id)} · ${esc(KIND_TITLE[item.kind] || item.kind)}</h2>
+      <p>${esc(c.company)} · ${esc(c.full_name)} · case <strong>${esc(item.case_id)}</strong> (${esc(c.state)}) · queued ${esc(item.created_at)}</p>
+      ${body}
+      <div class="toolbar"><input data-note size="50" placeholder="Note for the audit log (not sent to the employer)"> ${buttons}</div>
+      ${item.decisions.includes("edit") ? editFormHtml(item) : ""}</div>`;
+  }).join("") || "<p>Nothing waiting for review.</p>";
+  document.getElementById("decided").innerHTML = data.decided.length ? `<table><thead><tr><th>Item</th><th>Kind</th><th>Case</th>
+    <th>Decision</th><th>By</th><th>When</th><th>Note</th></tr></thead><tbody>${data.decided.map((i) => `<tr><td>${esc(i.id)}</td>
+    <td>${esc(i.kind)}</td><td>${esc(i.case_id)}</td><td>${esc(i.decision)}</td><td>${esc(i.decided_by)}</td><td>${esc(i.decided_at)}</td>
+    <td>${esc(i.decision_note)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No decisions yet.</p>';
+
+  box.querySelectorAll("[data-decide]").forEach((b) => {
+    b.onclick = async () => {
+      const wrap = b.closest(".review-item");
+      const body = { decision: b.dataset.decide, note: wrap.querySelector("[data-note]").value };
+      if (body.decision === "edit") {
+        body.facts = {};
+        wrap.querySelectorAll("[data-fact]").forEach((el) => {
+          body.facts[el.dataset.fact] = el.type === "checkbox" ? el.checked : el.value;
+        });
+      }
+      if ((body.decision === "reject" || body.decision === "confirm_opt_out") &&
+          !confirm(`${DECISION_LABEL[body.decision]} for ${b.dataset.item}? The employer is emailed (or outreach stops).`)) { return; }
+      try {
+        const r = await (await api(`/api/review/${b.dataset.item}/decide`, body)).json();
+        await renderReview();
+        document.getElementById("review-result").innerHTML = `<span class="pill ok">${esc(r.item_id)}: ${esc(r.decision)} → case state ${esc(r.state)}</span>`;
+      } catch (e) { document.getElementById("review-result").textContent = e.message; }
+    };
+  });
 }
 
 async function resetDemo() {

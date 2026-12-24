@@ -20,16 +20,16 @@ def test_reset_clears_demo_data_and_reseeds(seeded):
 
     for table in ("leads", "cases", "outbox", "mail_messages", "opt_outs"):
         assert db.q1(f"SELECT COUNT(*) AS n FROM {table}")["n"] == 0, table
-    assert db.q1("SELECT COUNT(*) AS n FROM employers")["n"] == 11          # reseeded; CLIENT-* rows gone
+    assert db.q1("SELECT COUNT(*) AS n FROM employers")["n"] == 12          # reseeded; CLIENT-* rows gone
     assert db.q1("SELECT COUNT(*) AS n FROM workers")["n"] == 7
     assert db.q1("SELECT COUNT(*) AS n FROM users")["n"] == 3
     store = providers.vector_store()
     assert store.faq_count() == 15
     assert store.search_client_memory("MOCK-EMP-004", "private note") == []
-    assert result["client_memory_collections_dropped"] == 17     # 17 contacted clients (emails are in memory)
+    assert result["client_memory_collections_dropped"] == 18     # 18 contacted clients (emails are in memory)
 
     # the flow can be run again from scratch
-    assert leads.import_leads()["imported"] == 19
+    assert leads.import_leads()["imported"] == 20
     assert outreach.start_outreach("LEAD-LI-001")["sent"] == 1                # opt-out was cleared too
 
 
@@ -64,7 +64,7 @@ def test_reset_api_needs_admin_and_the_confirmation_word(client):
     login(client, "admin")
     client.post("/api/leads/import")
     assert client.post("/api/admin/demo-reset", json={"confirm": "reset please"}).status_code == 400
-    assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 19                 # nothing happened
+    assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 20                 # nothing happened
 
     assert client.post("/api/admin/demo-reset", json={"confirm": "RESET"}).status_code == 200
     assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 0

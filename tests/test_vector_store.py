@@ -62,3 +62,29 @@ def test_faq_collection_holds_no_client_data(store):
     assert len(faq["ids"]) == 15
     assert all(m["origin"] == "bvs_starter" for m in faq["metadatas"])
     assert not any("GSE-" in d for d in faq["documents"])
+
+
+# ---------------------------------------------------------------- Transient Chroma errors
+def test_a_transient_query_error_is_retried(monkeypatch):
+    import chromadb.errors
+    from app import vector_store
+    monkeypatch.setattr(vector_store.time, "sleep", lambda s: None)
+    calls = []
+
+    class Flaky:
+        def query(self, **kw):
+            calls.append(kw)
+            if len(calls) < 3:
+                raise chromadb.errors.InternalError("Nothing found on disk")
+            return {"ok": True}
+    assert vector_store._query(Flaky(), query_texts=["x"]) == {"ok": True} and len(calls) == 3
+
+
+def test_faq_search_failure_hands_the_question_over(seeded, monkeypatch):
+    from app import knowledge, providers
+
+    def broken(*a, **kw):
+        raise RuntimeError("vector store down")
+    monkeypatch.setattr(providers.vector_store(), "search_faq", broken)
+    a = knowledge.answer_question("Which documents do you need for each worker?")
+    assert (a["status"], a["how"]) == ("handover", "FAQ search unavailable")

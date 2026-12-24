@@ -105,3 +105,31 @@ Source, model, hashes, parts and the processing steps are stored with the outbox
 ## Name
 
 **D34. The prototype is called Virza.** The wordmark is "virza." (lowercase, with a teal full stop, in Attenara style), and the page title is "Virza - Governed Visa Processing Agent (sandbox)". Emails sign off as "Virza, an AI assistant, on behalf of BVS Global (sandbox demo)", and the disclosure uses the same words. This matches FAQ-08 ("an AI assistant from BVS Global") while making clear the agent acts for BVS Global and is not BVS Global itself. The SANDBOX banner stays on every page.
+
+## M4: qualification (F6) and reviewer dashboard
+
+**D35. Qualification is code, in the order of BUILD_BRIEF section 6.** `app/qualification.py` `qualify(facts)` reads `data/rules/rules.json` and decides in three steps:
+1. **Hard decline**: unsupported destination, invalid registration number, or *every* listed role unapproved (D12).
+2. **Escalate to a human**: prior visa refusal, more than 50 workers, start date under 30 days, or *some* listed roles unapproved (D12).
+3. **Score bands**: 70 or more is qualified, but still goes to a reviewer before documents are requested; 40 to 69 goes to a reviewer; under 40 is declined.
+
+A fact the employer has not given scores 0 and the reason says "not provided". It is never guessed. The result keeps every check with its points, maximum and reason, and the reasons go into the decline email word for word.
+
+With the weights in rules.json (20, 15, 20, 20, 15, 10), totals of 39 and 69 cannot happen. The tests check 35 and 65, the nearest possible totals below each band edge, as well as 40 and 70. Seed employer MOCK-EMP-012 lists an approved and an unapproved role, to exercise the D12 escalation path.
+
+**D36. The LLM only extracts facts, and only to fill gaps.** `app/facts.py` first reads facts from the employer's emails with regular expressions. Later emails update earlier ones. The model may then fill fields that are still missing, if all of these hold:
+- its confidence is at least 0.7;
+- the value passes a shape check;
+- the field is not prior visa refusal, which must be stated in the employer's own words;
+- the text it reads excludes emails flagged as injections and has personal data redacted.
+
+The source of each fact (code, model or reviewer) is stored with the qualification. Qualification starts only when the core facts are known, or when a known fact already forces a hard decline.
+
+**D37. Reviewer approval pauses a LangGraph run that survives a restart.** `app/workflow.py` runs qualify, then decline *or* open_review, then review_gate (`interrupt()`), then apply_decision. Checkpoints go to SQLite (`SqliteSaver`), keyed `qualification:<case_id>`, so a paused case resumes after the server restarts. The gate node has no side effects because LangGraph runs it again on resume (INERA pattern). The reviewer can:
+- **approve**: documents_requested, and the next-steps email is sent;
+- **reject**: declined, with a polite generic email (the reviewer's note stays internal);
+- **edit facts**: the case is re-qualified in code. If the edit forces a hard decline, the case is declined, whatever the reviewer intended, and this is audited.
+
+The M3 hold items are on the same dashboard. A possible opt-out can be resumed or confirmed. A handover or tough case can be resolved. Each item is decided once, and every decision is audited.
+
+**D38. Chroma clients are closed on provider reset, and searches retry briefly.** In long test runs, a FAQ search sometimes failed with "Nothing found on disk". There were many unclosed Chroma clients in one process. `providers.reset()` now closes the store, and queries retry up to three times. If the FAQ search still fails, the question is handed to a human rather than answered blind.
