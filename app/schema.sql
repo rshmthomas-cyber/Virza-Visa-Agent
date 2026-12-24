@@ -89,7 +89,14 @@ CREATE TABLE IF NOT EXISTS outbox (
     attempts         INTEGER NOT NULL DEFAULT 0,
     last_error       TEXT,
     created_at       TEXT NOT NULL,
-    sent_at          TEXT
+    sent_at          TEXT,
+    -- provenance (app/writer.py): who wrote this email, and how it was checked
+    source           TEXT,                         -- template | <llm>:<model> | fallback:<reason>
+    model            TEXT,                         -- model id when a model was called
+    prompt_sha256    TEXT,                         -- SHA-256 of system instruction + prompt sent to the model
+    output_sha256    TEXT,                         -- SHA-256 of the raw model output
+    parts            TEXT,                         -- JSON: [{by: code|template|faq|ai, label, text, block}]
+    steps            TEXT                          -- JSON: [{step, by: code|AI, result}] ("How this reply was made")
 );
 
 CREATE TABLE IF NOT EXISTS mail_messages (           -- the local mail catcher: nothing leaves the sandbox

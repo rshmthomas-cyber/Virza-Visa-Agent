@@ -36,9 +36,22 @@ def conn() -> sqlite3.Connection:
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA foreign_keys = ON")
             c.executescript(SCHEMA_FILE.read_text(encoding="utf-8"))
+            _add_missing_columns(c)
             c.commit()
             _conn = c
         return _conn
+
+
+# Columns added after the first release of a table: added in place to older databases.
+ADDED_COLUMNS = {"outbox": ["source", "model", "prompt_sha256", "output_sha256", "parts", "steps"]}
+
+
+def _add_missing_columns(c: sqlite3.Connection) -> None:
+    for table, columns in ADDED_COLUMNS.items():
+        have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+        for col in columns:
+            if col not in have:
+                c.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT")
 
 
 def reset() -> None:

@@ -16,7 +16,7 @@ import json
 from datetime import date, timedelta
 from typing import Any
 
-from . import config, conversation, db, leads, reference_data
+from . import config, conversation, db, leads, provenance, reference_data
 
 OPT_OUT_EXAMPLES = [
     "Please take us off your mailing list.",
@@ -128,5 +128,6 @@ def describe(lead_id: str) -> dict[str, Any]:
             "test_purpose": persona.get("test_purpose") if persona else "Lead without a scripted employer",
             "next_scripted_reply": next_scripted_text(lead),
             "opt_out_examples": OPT_OUT_EXAMPLES,
-            "thread": db.q("SELECT direction, subject, body, created_at FROM mail_messages "
-                           "WHERE employer_id=? ORDER BY id", (lead["employer_id"],))}
+            "thread": provenance.annotate(db.q("SELECT direction, subject, body, created_at, idempotency_key "
+                                               "FROM mail_messages WHERE employer_id=? ORDER BY id",
+                                               (lead["employer_id"],)))}

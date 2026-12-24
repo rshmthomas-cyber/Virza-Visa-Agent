@@ -33,6 +33,43 @@ async function api(path, body) {
   return res;
 }
 
+// ---------------------------------------------------------------- Provenance (who wrote what)
+// Server side: app/writer.py writes every outbound email and records source/model/hashes/parts/steps;
+// app/provenance.py serves them. This file only displays them.
+const BADGE_CLASS = { ai: "ai", template: "tpl", fallback: "sim", inbound: "in", unknown: "tpl" };
+const PART_LABEL = { ai: "AI-written", template: "Template (code)", faq: "Verified FAQ text (code)", code: "Added by code" };
+
+function badgeHtml(made) {
+  const b = (made && made.badge) || { kind: "unknown", text: "Unknown" };
+  return `<span class="pill ${BADGE_CLASS[b.kind] || "tpl"}">${esc(b.text)}</span>`;
+}
+
+function partsHtml(made, body) {
+  if (!made || !made.parts || !made.parts.length) { return `<pre class="mail-body">${esc(body)}</pre>`; }
+  return `<div class="parts">${made.parts.map((p) => `<div class="part part-${esc(p.by)}">
+      <span class="part-label">${esc(PART_LABEL[p.by] || p.by)} · ${esc(p.label)}</span>
+      <pre class="part-text">${esc(p.text)}</pre></div>`).join("")}</div>`;
+}
+
+function stepsHtml(made) {
+  if (!made || !made.steps || !made.steps.length) { return ""; }
+  const title = made.badge && made.badge.kind === "inbound" ? "How this message was handled" : "How this reply was made";
+  const rows = made.steps.map((s) => {
+    const who = s.by === "AI" ? '<span class="pill ai">AI</span>' : s.by === "-" ? '<span class="muted">not run</span>'
+      : s.by.includes("AI") ? `<span class="pill ai">${esc(s.by)}</span>` : `<span class="pill tpl">${esc(s.by)}</span>`;
+    return `<tr><td>${esc(s.step)}</td><td>${who}</td><td>${esc(s.result)}</td></tr>`;
+  }).join("");
+  const hashes = made.prompt_sha256 || made.output_sha256
+    ? `<p class="muted mono">model: ${esc(made.model)}<br>prompt SHA-256: ${esc(made.prompt_sha256 || "-")}<br>AI output SHA-256: ${esc(made.output_sha256 || "- (no output)")}</p>`
+    : made.source ? `<p class="muted">No model was called for this message (source: ${esc(made.source)}).</p>` : "";
+  return `<details class="how"><summary>${title}</summary>
+    <table class="steps"><thead><tr><th>Step</th><th>Code or AI</th><th>Result</th></tr></thead><tbody>${rows}</tbody></table>${hashes}</details>`;
+}
+
+function messageHtml(m) {
+  return `${partsHtml(m.made, m.body)}${stepsHtml(m.made)}`;
+}
+
 function renderPlaceholder(p) {
   const sim = p.id === "officer" ? ' <span class="pill sim">SIMULATION</span>' : "";
   page.innerHTML = `<div class="card"><h1>${esc(p.title)}${sim}</h1>
@@ -64,17 +101,18 @@ async function renderAudit() {
 
 async function renderMail() {
   page.innerHTML = `<div class="card"><h1>Mail catcher</h1>
-    <p class="muted">Every email the agent "sends" lands here. Nothing leaves the sandbox. Agent address: agent@example.test. Click a subject to read it.</p>
-    <table><thead><tr><th>#</th><th>Time (UTC)</th><th>Direction</th><th>From</th><th>To</th><th>Subject</th></tr></thead>
-    <tbody id="rows"><tr><td colspan="6">Loading…</td></tr></tbody></table></div>`;
+    <p class="muted">Every email the agent "sends" lands here. Nothing leaves the sandbox. Agent address: agent@example.test.
+    The badge says who wrote each email; click a subject for the staff view (each part labelled AI or code) and "How this reply was made".</p>
+    <table><thead><tr><th>#</th><th>Time (UTC)</th><th>Direction</th><th>Written by</th><th>From</th><th>To</th><th>Subject</th></tr></thead>
+    <tbody id="rows"><tr><td colspan="7">Loading…</td></tr></tbody></table></div>`;
   try {
     const rows = await (await api("/api/mail")).json();
     document.getElementById("rows").innerHTML = rows.map((m) => `<tr><td>${m.id}</td><td>${esc(m.created_at)}</td>
-      <td>${m.direction === "inbound" ? '<span class="pill ok">inbound</span>' : '<span class="pill ai">outbound · AI</span>'}</td>
+      <td>${esc(m.direction)}</td><td>${badgeHtml(m.made)}</td>
       <td>${esc(m.from_addr)}</td><td>${esc(m.to_addr)}</td>
-      <td><details><summary>${esc(m.subject)}</summary><pre class="mail-body">${esc(m.body)}</pre></details></td></tr>`).join("")
-      || '<tr><td colspan="6">No messages yet. Import leads and run outreach on the Leads page.</td></tr>';
-  } catch (e) { document.getElementById("rows").innerHTML = `<tr><td colspan="6">${esc(e.message)}</td></tr>`; }
+      <td><details><summary>${esc(m.subject)}</summary>${messageHtml(m)}</details></td></tr>`).join("")
+      || '<tr><td colspan="7">No messages yet. Import leads and run outreach on the Leads page.</td></tr>';
+  } catch (e) { document.getElementById("rows").innerHTML = `<tr><td colspan="7">${esc(e.message)}</td></tr>`; }
 }
 
 async function renderLeads() {
@@ -163,8 +201,8 @@ async function renderSimulator() {
       const v = await (await api(`/api/simulator/${simLead}`)).json();
       const lead = (await (await api("/api/leads")).json()).find((l) => l.id === simLead) || {};
       const flags = (lead.flags || []).map((f) => ` <span class="pill bad">${esc(f)}</span>`).join("");
-      const thread = v.thread.map((m) => `<div class="msg ${m.direction}"><div class="muted">${m.direction === "inbound" ? "Employer (simulated)" : "Agent (AI)"} · ${esc(m.created_at)} · ${esc(m.subject)}</div>
-        <pre class="mail-body">${esc(m.body)}</pre></div>`).join("") || '<p class="muted">No messages yet.</p>';
+      const thread = v.thread.map((m) => `<div class="msg ${m.direction}"><div class="muted">${m.direction === "inbound" ? "Employer (simulated)" : "Agent"} · ${esc(m.created_at)} · ${esc(m.subject)} ${badgeHtml(m.made)}</div>
+        ${messageHtml(m)}</div>`).join("") || '<p class="muted">No messages yet.</p>';
       box.innerHTML = `<p><strong>${esc(v.company)}</strong> · ${esc(v.contact)} · behaviour <span class="pill">${esc(v.behaviour)}</span>
           · case state <strong>${esc(lead.status_label || lead.state)}</strong>${flags}<br><span class="muted">Test purpose: ${esc(v.test_purpose)}</span></p>
         ${last ? `<div class="result-box">${last}</div>` : ""}
@@ -186,7 +224,8 @@ async function renderSimulator() {
           const outcome = r.opt_out ? '<span class="pill bad">opt-out: all outreach stopped</span>'
             : r.on_hold ? '<span class="pill sim">possible opt-out: on hold for the reviewer</span>'
             : r.injection ? '<span class="pill bad">injection ignored and flagged</span>' : '<span class="pill ok">handled</span>';
-          await loadLead(`${outcome} · state ${esc(r.state)} · reply sent: ${r.reply_sent ? "yes" : "no"}${answers ? ` · answers: ${esc(answers)}` : ""}`);
+          const by = r.written_by ? ` · reply written by: ${esc(r.written_by)}` : "";
+          await loadLead(`${outcome} · state ${esc(r.state)} · reply sent: ${r.reply_sent ? "yes" : "no"}${answers ? ` · answers: ${esc(answers)}` : ""}${by}`);
         } catch (e) { await loadLead(esc(e.message)); }
       };
       document.getElementById("sim-script").onclick = () => send("script");

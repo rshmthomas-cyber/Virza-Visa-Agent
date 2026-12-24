@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import audit, auth, config, conversation, db, demo_reset, leads, outreach, providers, simulator
+from . import audit, auth, config, conversation, db, demo_reset, leads, outreach, provenance, providers, simulator
 
 log = logging.getLogger("visa_agent")
 
@@ -120,7 +120,8 @@ def api_audit_export(user: dict = Depends(auth.require_role("admin"))) -> PlainT
 @app.get("/api/mail")
 def api_mail(employer_id: str | None = None,
              user: dict = Depends(auth.require_role("reviewer", "admin"))) -> list[dict[str, Any]]:
-    return providers.mail().messages(employer_id=employer_id)
+    """Every message, with who wrote it and how it was handled (app/provenance.py)."""
+    return provenance.annotate(providers.mail().messages(employer_id=employer_id))
 
 
 # ---------------------------------------------------------------- F1 lead intake

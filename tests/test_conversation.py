@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from app import (audit, cases, conversation, db, knowledge, leads, memory, optouts, outreach, pii, providers,
-                 reference_data, review, safety, simulator)
+                 reference_data, review, safety, simulator, writer)
 from app.llm import FakeLLM
 from conftest import login
 
@@ -199,8 +199,11 @@ def test_GATE_a_model_that_promises_approval_is_overruled(contacted):
 def test_the_guard_also_blocks_at_delivery(contacted):
     lead = leads.get("LEAD-LI-001")
     body = outreach.wrap_body(lead["full_name"], "Your visas will definitely be approved.")
-    outreach.queue_prepared(lead, "reply", 99, "[SANDBOX] Re: test", body)
+    bad = writer.Draft("[SANDBOX] Re: test", body, [writer.Part("ai", "injected by the test", body)], "test:bypass")
+    outreach.queue_prepared(lead, "reply", 99, bad)            # bypasses the writer's own guard check
     assert outreach.deliver_pending()["blocked"] == 1
+    steps = db.loads(db.q1("SELECT steps FROM outbox WHERE idempotency_key='LEAD-LI-001:reply:99'")["steps"], [])
+    assert steps[-1]["step"] == "Output guard" and steps[-1]["result"].startswith("blocked")
     assert "output_guard_blocked" in cases.get("CASE-LI-001")["flags"]
     assert len(_mails_to("hr@example.com")) == 1
 

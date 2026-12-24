@@ -75,3 +75,18 @@ td button { margin: 2px 0; padding: 4px 8px; font-size: 12px; }
 .msg.inbound { border-left-color: var(--amber-800); }
 .msg.outbound { border-left-color: var(--indigo-600); }
 .result-box { background: var(--zebra); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 0 0 12px; }
+
+/* Provenance: who wrote each message, and how it was made */
+.pill.tpl { background: var(--zebra); color: var(--ink, #333); border: 1px solid var(--line); }
+.pill.in { background: var(--teal-50); color: var(--teal-700); }
+.parts { margin: 8px 0 0; }
+.part { border-left: 4px solid var(--line); padding: 4px 10px; margin: 0 0 6px; background: var(--zebra); border-radius: 0 6px 6px 0; }
+.part-ai { border-left-color: var(--indigo-600); background: var(--indigo-50); }
+.part-template { border-left-color: #8a94a6; }
+.part-faq { border-left-color: var(--teal-700); }
+.part-code { border-left-color: var(--amber-800); }
+.part-label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: #555; }
+.part-text { white-space: pre-wrap; font-family: inherit; margin: 2px 0 0; }
+.how { margin: 8px 0 0; }
+.how summary { cursor: pointer; font-weight: 600; }
+.steps td, .steps th { font-size: 13px; vertical-align: top; }

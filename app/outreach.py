@@ -21,17 +21,17 @@ Rules enforced in code (not by the LLM), for EVERY outbound email (outreach and 
   - on final delivery failure: row marked failed, case flagged for the reviewer, no crash
   - every sent email is stored in that client's memory (F5)
 
-The LLM writes at most one personalised opening sentence. In offline mode (FakeLLM), or if the
-model fails or the sentence breaks a rule, a deterministic template sentence is used instead.
-Inbound replies are handled in app/conversation.py.
+All text is written by app/writer.py (write_email): the LLM writes at most one personalised
+opening sentence here, and the writer records who wrote what (source, model, prompt/output hashes,
+parts). That provenance is stored with every outbox row and in the email_queued / email_sent
+audit entries. Inbound replies are handled in app/conversation.py.
 """
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import audit, cases, db, leads, memory, optouts, providers, reference_data, safety
-from .llm import LLMError
+from . import audit, cases, db, leads, memory, optouts, providers, safety, writer
 from .retry import RetryExhausted, with_retries
 
 MAX_FOLLOW_UPS = 2
@@ -40,11 +40,12 @@ OUTREACH_MIN_SCORE = leads.OUTREACH_MIN_SCORE     # batch outreach skips leads b
 SEND_ATTEMPTS = 3                # transport retries per email (with backoff)
 FOLLOW_UP_STATES = ("outreach_sent", "follow_up_1")   # a follow-up is only sent while no reply has come
 
-AI_DISCLOSURE = ("About this message: it was written and sent by an AI assistant for BVS Global, "
-                 "not by a person. A human consultant reviews every qualified enquiry before any visa work starts.")
-OPT_OUT_LINE = "Reply STOP or ask to be removed, and all emails from us stop straight away."
-SANDBOX_FOOTER = "SANDBOX: synthetic test message delivered to a local mail catcher. Nothing left this machine."
-SUBJECT_PREFIX = "[SANDBOX] "
+# The fixed texts live in app/writer.py; re-exported here for existing callers.
+AI_DISCLOSURE = writer.AI_DISCLOSURE
+OPT_OUT_LINE = writer.OPT_OUT_LINE
+SANDBOX_FOOTER = writer.SANDBOX_FOOTER
+SUBJECT_PREFIX = writer.SUBJECT_PREFIX
+wrap_body = writer.wrap_body
 
 
 class FollowUpLimitReached(Exception):
@@ -55,82 +56,10 @@ def idempotency_key(lead_id: str, email_type: str, sequence_number: int) -> str:
     return f"{lead_id}:{email_type}:{sequence_number}"
 
 
-# ---------------------------------------------------------------- Drafting
-def _roles_phrase(roles: list[str]) -> str:
-    plural = [r + "s" for r in roles]
-    return plural[0] if len(plural) == 1 else ", ".join(plural[:-1]) + " and " + plural[-1]
-
-
-def template_opening(lead: dict[str, Any], profile: dict[str, Any]) -> str:
-    roles, _ = leads.roles_in_text(profile.get("hiring_signal") or "")
-    if roles:
-        return f"I noticed that {lead['company']} is hiring {_roles_phrase(roles)}, so I thought a short note might help."
-    if profile.get("hiring_signal"):
-        return f"I came across a recent hiring update from {lead['company']}."
-    return f"I came across your profile at {lead['company']}."
-
-
-_BANNED_IN_OPENING = ("guarantee", "promise", "100%", "price", "cost", "fee", "$", "aed", "sar", "qar", "omr")
-
-
-def personal_opening(lead: dict[str, Any], profile: dict[str, Any]) -> tuple[str, str]:
-    """Return (sentence, source) where source is 'llm' or 'template'."""
-    fallback = template_opening(lead, profile)
-    model = providers.llm()
-    if model.offline:
-        return fallback, "template"
-    system = ("You write ONE friendly, professional opening sentence (max 35 words) for a first B2B email "
-              "from BVS Global's AI assistant to an HR contact. Mention their company and hiring need if given. "
-              "Do not mention prices, do not promise or guarantee anything, do not invent facts. "
-              "Return only the sentence.")
-    prompt = (f"Company: {lead['company']}\nContact name: {lead['full_name']}\n"
-              f"Public hiring signal: {profile.get('hiring_signal') or 'none'}")
-    try:
-        line = " ".join(model.generate(system, prompt).split())
-    except LLMError:
-        return fallback, "template"
-    if not line or len(line) > 300 or any(b in line.lower() for b in _BANNED_IN_OPENING):
-        return fallback, "template"
-    return line, "llm"
-
-
-def _services_paragraph() -> str:
-    faq = {f["id"]: f["answer"] for f in reference_data.load_faq()}
-    countries = [("the " + c["name"]) if c["name"].startswith("United") else c["name"]
-                 for c in reference_data.load_rules()["supported_countries"]]
-    country_list = ", ".join(countries[:-1]) + " and " + countries[-1]
-    return f"{faq['FAQ-01']} We currently support {country_list}."
-
-
-def compose(lead: dict[str, Any], profile: dict[str, Any], email_type: str, seq: int) -> tuple[str, str, str]:
-    """Return (subject, body, opening_source). The disclosure and opt-out lines are always added here."""
-    name = lead["full_name"]
-    if email_type == "outreach":
-        opening, source = personal_opening(lead, profile)
-        subject = f"Work-visa support for {lead['company']}"
-        middle = (f"{opening}\n\n{_services_paragraph()}\n\n"
-                  "Would a short call be useful? Reply with a convenient time, or with any questions, "
-                  "and I will answer or pass you to a human consultant.")
-    elif email_type == "follow_up" and seq == 1:
-        source = "template"
-        subject = f"Following up: work-visa support for {lead['company']}"
-        middle = ("I am following up on my earlier email about preparing work-visa applications for your team. "
-                  "If it would help, reply with a convenient time for a short call, or with any questions.")
-    elif email_type == "follow_up" and seq == 2:
-        source = "template"
-        subject = f"Last follow-up: work-visa support for {lead['company']}"
-        middle = ("This is my last follow-up, and I will not email again unless you reply. "
-                  "If work visas become a priority for your team later, just reply to this email.")
-    else:
-        raise ValueError(f"unknown email {email_type}#{seq}")
-    return SUBJECT_PREFIX + subject, wrap_body(name, middle), source
-
-
-def wrap_body(name: str, middle: str) -> str:
-    """Greeting + text + signature + the fixed footer (AI disclosure, opt-out line, sandbox note).
-    Every outbound email, outreach or reply, is built with this."""
-    return (f"Hello {name},\n\n{middle}\n\nKind regards,\nBVS Global visa team (AI assistant)\n\n"
-            f"--\n{AI_DISCLOSURE}\n{OPT_OUT_LINE}\n{SANDBOX_FOOTER}")
+# ---------------------------------------------------------------- Drafting (all in app/writer.py)
+def compose(lead: dict[str, Any], profile: dict[str, Any], email_type: str, seq: int) -> writer.Draft:
+    """Outreach and follow-up emails: written by writer.write_email (the only writer)."""
+    return writer.write_email(email_type, lead, seq=seq, profile=profile, case_id=cases.for_lead(lead["id"])["id"])
 
 
 def _profile_for(lead: dict[str, Any]) -> dict[str, Any]:
@@ -150,8 +79,10 @@ def queue_email(lead: dict[str, Any], email_type: str, seq: int, actor: str = "a
     existing = db.q1("SELECT id FROM outbox WHERE idempotency_key=?", (key,))
     if existing:
         return existing["id"]
-    subject, body, source = compose(lead, _profile_for(lead), email_type, seq)
-    return queue_prepared(lead, email_type, seq, subject, body, actor=actor, note={"opening": source})
+    draft = compose(lead, _profile_for(lead), email_type, seq)
+    steps = [{"step": "Lead priority score", "by": "code", "result": f"score {lead['score']} (threshold {OUTREACH_MIN_SCORE})"},
+             {"step": "Opt-out and hold check before writing", "by": "code", "result": "may email this address"}]
+    return queue_prepared(lead, email_type, seq, draft, actor=actor, steps=steps)
 
 
 HOLD_FLAG = "possible_opt_out"     # case flag: no automatic emails at all until a reviewer decides
@@ -168,20 +99,27 @@ def _blocked_at_queue(lead: dict[str, Any], key: str, actor: str) -> bool:
     return False
 
 
-def queue_prepared(lead: dict[str, Any], email_type: str, seq: int, subject: str, body: str,
-                   actor: str = "agent", note: dict[str, Any] | None = None) -> int | None:
-    """Put an already-written email (e.g. a conversation reply) in the outbox, with the same
-    idempotency, opt-out and hold checks as outreach."""
+def queue_prepared(lead: dict[str, Any], email_type: str, seq: int, draft: writer.Draft,
+                   actor: str = "agent", note: dict[str, Any] | None = None,
+                   steps: list[dict[str, Any]] | None = None) -> int | None:
+    """Put a Draft from writer.write_email in the outbox, with the same idempotency, opt-out and
+    hold checks for every kind of email. Its provenance (source, model, prompt/output hashes, parts,
+    and the steps so far) is stored with the row and in the audit entry."""
     key = idempotency_key(lead["id"], email_type, seq)
     if _blocked_at_queue(lead, key, actor):
         return None
     case = cases.for_lead(lead["id"])
     with db.tx() as c:
+        all_steps = list(steps or []) + draft.steps
         cur = c.execute("INSERT OR IGNORE INTO outbox(idempotency_key, lead_id, employer_id, email_type, "
-                        "sequence_number, to_addr, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (key, lead["id"], lead["employer_id"], email_type, seq, lead["email_norm"], subject, body, db.now()))
+                        "sequence_number, to_addr, subject, body, created_at, source, model, prompt_sha256, "
+                        "output_sha256, parts, steps) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (key, lead["id"], lead["employer_id"], email_type, seq, lead["email_norm"], draft.subject,
+                         draft.body, db.now(), draft.source, draft.model, draft.prompt_sha256, draft.output_sha256,
+                         db.dumps(draft.parts_dicts()), db.dumps(all_steps)))
         if cur.rowcount:
-            audit.record(actor, "email_queued", case_id=case["id"], detail={"key": key, **(note or {})})
+            audit.record(actor, "email_queued", case_id=case["id"],
+                         detail={"key": key, **draft.provenance(), **(note or {})})
         row = c.execute("SELECT id FROM outbox WHERE idempotency_key=?", (key,)).fetchone()
     return row["id"]
 
@@ -203,9 +141,14 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
             violations = safety.check_outbound(row["body"], row["employer_id"], AI_DISCLOSURE)
             if violations:
                 reason = "output_guard"
+        guard_step = ({"step": "Output guard", "by": "code",
+                       "result": "blocked: " + "; ".join(violations) if violations else "passed"}
+                      if reason in (None, "output_guard") else
+                      {"step": "Delivery check", "by": "code", "result": f"blocked: {reason}"})
         if reason:
             with db.tx() as c:
-                c.execute("UPDATE outbox SET status='blocked', last_error=? WHERE id=?", (reason, row["id"]))
+                c.execute("UPDATE outbox SET status='blocked', last_error=?, steps=? WHERE id=?",
+                          (reason, _with_step(row, guard_step), row["id"]))
                 audit.record(actor, "email_blocked_" + reason, case_id=case["id"],
                              detail={"key": row["idempotency_key"], "stage": "deliver", "violations": violations})
             if reason == "output_guard":
@@ -226,9 +169,13 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
             continue
         new_state = cases.STATE_AFTER_EMAIL.get((row["email_type"], row["sequence_number"]))   # replies: no change
         with db.tx() as c:
-            c.execute("UPDATE outbox SET status='sent', sent_at=?, attempts=attempts+1 WHERE id=?", (db.now(), row["id"]))
+            sent_step = {"step": "Sent", "by": "code", "result": f"delivered to the mail catcher (message {message_id})"}
+            c.execute("UPDATE outbox SET status='sent', sent_at=?, attempts=attempts+1, steps=? WHERE id=?",
+                      (db.now(), _with_step(row, guard_step, sent_step), row["id"]))
             audit.record(actor, "email_sent", case_id=case["id"],
-                         detail={"key": row["idempotency_key"], "to": row["to_addr"], "subject": row["subject"]})
+                         detail={"key": row["idempotency_key"], "to": row["to_addr"], "subject": row["subject"],
+                                 "source": row["source"], "model": row["model"],
+                                 "prompt_sha256": row["prompt_sha256"], "output_sha256": row["output_sha256"]})
             if new_state and case["state"] != cases.OUTREACH_STOPPED and cases.can_move(case["state"], new_state):
                 counter = {"follow_ups_sent": row["sequence_number"]} if row["email_type"] == "follow_up" else {}
                 cases.set_state(case["id"], new_state, actor=actor, **counter)
@@ -236,6 +183,10 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
             memory.remember(row["employer_id"], case["id"], "agent", row["body"], ref=f"mail-{message_id}")
         result["sent"] += 1
     return result
+
+
+def _with_step(row: dict[str, Any], *new: dict[str, Any]) -> str:
+    return db.dumps(db.loads(row.get("steps"), []) + list(new))
 
 
 # ---------------------------------------------------------------- Use cases

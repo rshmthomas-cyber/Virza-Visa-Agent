@@ -86,3 +86,18 @@ A running log. Each entry says what was decided and why. The newest milestone is
 Layers 1 and 2 run first, before the injection screen. The strictest result wins, and *unsure* holds the case with nothing sent. No confirmation email is sent after an opt-out (FAQ-09: "your request is recorded").
 
 The labelled set (`data/optouts/eval_set.json`, 80 replies) has held-out rounds whose first-pass results are reported honestly in `docs/EVALUATION.md`. It runs as regression tests on every test run. *Why:* the gate must not depend on one keyword list or on an API key. The cost is an occasional false hold for a reviewer, which is preferable to one unwanted email.
+
+## Provable authorship
+
+**D32. One writer, an explicit branch, and a recorded source for every outbound email.** All outgoing text comes from `app/writer.py` `write_email()`: outreach, follow-ups, replies and the safe injection reply. It has one branch that records a `source`:
+- `template`: no AI step for this email type, or offline mode;
+- `<llm>:<model>`: e.g. `gemini:gemini-3.5-flash-lite`;
+- `fallback:<reason>`: the model was asked, but its text was not used (`llm_error`, `empty`, `too_long`, `banned_word`, `output_guard`), so the template went out.
+
+When a model is called, the writer keeps SHA-256 hashes of the exact prompt (system instruction + prompt) and of the raw output.
+
+Each email is a list of parts labelled `code` (greeting, signature, AI disclosure, STOP line, sandbox note), `template`, `faq` (verified FAQ text word for word) or `ai`.
+
+Source, model, hashes, parts and the processing steps are stored with the outbox row and in the `email_queued` / `email_sent` audit entries. Inbound handling is audited as `inbound_handled` with its steps. The UI shows a badge on every message and a "How this reply was made" panel, marking each step as code or AI. Prompts and model outputs are not stored, only their hashes. *Why:* anyone can check which emails a model wrote and verify a disputed text against its hash, without the database holding client text twice.
+
+**D33. Decisions never call the LLM; the opt-out model check can only add caution.** Lead scoring, case states, the reviewer queue, the output guard, opt-out and hold decisions, and the injection screen run in code. Tests use a "bomb" model that fails the test if it is called. The LLM opt-out check (D23) is now consulted only when both code checks found no opt-out. It can raise the result to "hold" or "stop", never let an email through. M4's qualification module joins the "no route to the LLM" test.

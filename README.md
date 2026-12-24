@@ -107,6 +107,22 @@ After running outreach, open **Employer simulator**, pick a lead and reply as it
 
 Every agent email passes an output guard (no guarantees, prices, legal advice or other clients' data; AI disclosure required). Each client's emails are remembered in that client's own memory only.
 
+## Who wrote this? (provable authorship)
+
+Every outgoing email is written by one function and says who wrote it:
+
+| What | Where |
+|---|---|
+| The only writer of outgoing text, with the explicit branch template / model / fallback | `app/writer.py` → `write_email()` |
+| Who wrote each piece (code, template, FAQ, AI) and how the body is assembled | `app/writer.py` → `Part`, `frame()`, `render()` |
+| SHA-256 of the prompt and of the raw model output | `app/writer.py` → `prompt_fingerprint()`, `sha256()` |
+| Stored with the outbox row and in the audit log (`email_queued`, `email_sent`) | `app/outreach.py` → `queue_prepared()`, `deliver_pending()` |
+| Pipeline steps for a reply (opt-out check, injection screen, FAQ match, …) | `app/conversation.py` → `handle_inbound()` (audit: `inbound_handled`) |
+| Badges and the "How this reply was made" panel data | `app/provenance.py` → `badge()`, `for_message()`; UI: `static/app.js` → `badgeHtml()`, `partsHtml()`, `stepsHtml()` |
+| Tests | `tests/test_provenance.py` |
+
+In the **Mail catcher** and the **Employer simulator**, each message shows a badge (`AI-written · Gemini 3.5 Flash-Lite`, `Template · no AI` or `Fallback · …`). Open a message to see each part labelled and the steps panel.
+
 ## Status
 
 M1 (skeleton), M2 (F1 lead intake, F2 outreach) and M3 (F3 conversation, F5 memory, injection screen, output guard, employer simulator) are complete. F6 to F11 arrive in M4 to M7.
