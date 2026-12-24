@@ -178,7 +178,7 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 | M4 | F6 qualification in code (decision order, D12 roles, escalations, bands), LangGraph reviewer approval that survives a restart, reviewer dashboard | `b56e9c9` (tag `m4`) | 415 |
 | M4 fix | An edit never approves (re-scored, then a fresh approval); AI-extracted facts labelled on the Review page | `38a15b2` | 424 |
 | D39 | Declines only on verified facts: an AI-extracted deciding fact (hard rule or score) goes to the reviewer to confirm or correct | `fa0c142` | 438 |
-| M5 | F8 documents (encrypted at rest, audited views, code checks incl. MRZ and 6-month validity, document-injection gate, checklist, request email) and F9 form filling (recorded source for every field, blank when unknown, reviewer confirm/correct) | tag `m5` | 479 |
+| M5 | F8 documents (encrypted at rest, audited views, code checks incl. MRZ and 6-month validity, document-injection gate, checklist, request email) and F9 form filling (recorded source for every field, blank when unknown, reviewer confirm/correct) | `887e416` (tag `m5`) | 479 |
 
 F10 and F11 arrive in M6; M7 completes the brief's test cases and the evaluation report.
 
