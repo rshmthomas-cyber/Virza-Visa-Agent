@@ -1,0 +1,14 @@
+{
+  "_note": "SYNTHETIC. What the offline FakeLLM 'extracts' from one seeded email, so the AI-extraction path (app/facts.py) can be shown and tested with no key and no network. FakeLLM returns a reply only when the prompt contains 'when_prompt_contains'; for every other prompt it extracts nothing. Values are what a careful model would read from the vague reply of MOCK-EMP-013 (data/seed/employers.json): 'about forty-odd people' -> 40 at modest confidence; 'management has signed off the headcount' -> approved_headcount; 'starting in spring' is not a date, so it stays empty (low confidence is below the 0.7 threshold anyway). Its roles answer is never used: code already read 'electricians' from the email, and the model never overrides a fact code found, so the missing nurses are for the reviewer to correct.",
+  "scripts": [
+    {
+      "when_prompt_contains": "forty-odd people",
+      "reply": {
+        "workers": {"value": 40, "confidence": 0.72},
+        "hiring_evidence": {"value": "approved_headcount", "confidence": 0.81},
+        "start_date": {"value": null, "confidence": 0.3},
+        "roles": {"value": ["Electrician", "Registered Nurse"], "confidence": 0.78}
+      }
+    }
+  ]
+}

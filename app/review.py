@@ -1,12 +1,15 @@
 """The human reviewer's queue and decisions (F7). Every decision is made by a person and audited.
 
 Item kinds and the decisions a reviewer can take:
-  qualification     approve | reject | edit   - a paused LangGraph approval (app/workflow.py): the
-                                                decision resumes the saved thread, even after a restart
+  qualification     approve | reject | edit | confirm_facts
+                                              - a paused LangGraph approval (app/workflow.py): the
+                                                decision resumes the saved thread, even after a restart.
+                                                While any fact is only AI-extracted (verify_facts), Approve
+                                                is not offered: confirm or correct those facts first (D39, D54).
   possible_opt_out  resume | confirm_opt_out  - M3 hold: no automatic email until decided
   handover          resolve                   - the agent could not answer; a human replied or will reply
   tough_case        resolve                   - e.g. an injection attempt was ignored; a human looked at it
-Only reviewer and admin roles can decide (enforced in app/main.py). A decided item cannot be
+Only the reviewer role can decide (D51, check_decider; admin sees the queue read-only). A decided item cannot be
 decided again, so a double click or a second reviewer cannot resume a workflow twice.
 """
 from __future__ import annotations
@@ -67,8 +70,12 @@ def summary(kind: str, p: dict[str, Any]) -> str:
     """One plain-English sentence for a review item (the UI shows the JSON only under Technical detail)."""
     if kind == "qualification":
         if p.get("verify_facts"):
-            return (f"Verify the AI-extracted {', '.join(p['verify_facts'])} before the rule decides "
-                    f"(score {p.get('score')}/100).")
+            from .qualification import FACT_LABEL
+            names = ", ".join(FACT_LABEL.get(f, f) for f in p["verify_facts"])
+            if p.get("decided_by") in (None, "verify_fact"):
+                return f"Verify the AI-extracted {names} before the rule decides (score {p.get('score')}/100)."
+            return (f"Scored {p.get('score')}/100 in code ({str(p.get('outcome')).replace('_', ' ')}), partly on AI-extracted "
+                    f"facts: confirm or correct the {names} (amber rows), then approve.")
         return f"Qualified in code with {p.get('score')}/100 ({p.get('outcome')}): approve before any visa work starts."
     if kind == "form_approval":
         return (f"The visa form is complete ({p.get('fields')} fields, {p.get('workers')} worker(s)): "
@@ -140,19 +147,27 @@ def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[
     if decision not in allowed:
         raise ReviewError(f"'{decision}' is not a decision for a {item['kind']} item (use {', '.join(allowed)})")
     edited = _clean_facts(facts) if decision == "edit" else {}
-    if decision == "edit" and not edited:
-        raise ReviewError("an edit needs at least one corrected fact")
+    if decision == "edit":
+        # Only real changes count as corrections: a field sent back unchanged keeps its source (code or AI),
+        # so correcting one fact can never quietly "verify" the others (D54).
+        current = item["payload"].get("facts") or {}
+        edited = {k: v for k, v in edited.items() if v != current.get(k)}
+        if not edited:
+            raise ReviewError("an edit needs at least one changed fact")
     to_verify = list(item["payload"].get("verify_facts") or [])
     if to_verify and decision == "approve":
-        # D39: the reviewer confirms or corrects the FACT; the rule decides. Approving would override it.
-        raise ReviewError(f"verify the AI-extracted {', '.join(to_verify)} first (confirm or correct it); "
-                          "a reviewer cannot approve past a hard rule")
+        if item["payload"].get("decided_by") == "verify_fact":
+            # D39: the reviewer confirms or corrects the FACT; the rule decides. Approving would override it.
+            raise ReviewError(f"verify the AI-extracted {', '.join(to_verify)} first (confirm or correct it); "
+                              "a reviewer cannot approve past a hard rule")
+        raise ReviewError(f"confirm or correct the AI-extracted {', '.join(to_verify)} first; "
+                          "nothing is approved on an unchecked model reading (D54)")
     confirmed: list[str] = []
     if decision == "confirm_facts":
         confirmed = list(confirm or to_verify)
-        bad = [k for k in confirmed if k not in EDITABLE_FACTS]
+        bad = [k for k in confirmed if k not in to_verify]
         if bad:
-            raise ReviewError(f"'{bad[0]}' cannot be confirmed")
+            raise ReviewError(f"'{bad[0]}' is not waiting to be verified")
         if not confirmed:
             raise ReviewError("nothing to confirm")
 

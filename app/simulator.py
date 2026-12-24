@@ -1,7 +1,9 @@
 """Employer simulator: plays the HR contact of a lead, so the agent can be tested end to end.
 
-Scripted and deterministic by default (same turn -> same text), with three behaviours from
-data/seed/employers.json: keen, doubtful, ineligible. The script reads the employer's "facts"
+Scripted and deterministic by default (same turn -> same text), with four behaviours from
+data/seed/employers.json: keen, doubtful, ineligible, and vague (D54: an unstructured first reply
+written in the persona's own words, "vague_reply", so code reads only some facts and the model
+extracts the rest). The script reads the employer's "facts"
 (what the simulated HR contact knows) and says them in conversation; the agent must pick them up
 from the emails, never from this file. Leads without a seeded employer use a generic script.
 
@@ -82,6 +84,10 @@ def scripted_turns(persona: dict[str, Any] | None) -> list[str]:
         return ["Thanks for your email. What exactly does your company do?",
                 "Interesting. Which documents would you need from us?",
                 "Thanks, we will think about it."]
+    if persona["behaviour"] == "vague":
+        return [persona["vague_reply"],
+                "We would need to check the exact numbers internally. Which documents do you need?",
+                "OK, thank you."]
     facts = _facts_sentence(persona)
     if persona["behaviour"] == "keen":
         return [f"Hi, thanks for getting in touch, yes we need help. {facts} How long does processing usually take?",

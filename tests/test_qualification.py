@@ -151,6 +151,8 @@ def test_low_score_without_hard_rule_is_declined_with_reasons():
 
 # ---------------------------------------------------------------- Facts from emails (code extraction)
 EMPLOYERS = json.loads((config.SEED_DIR / "employers.json").read_text(encoding="utf-8"))["employers"]
+VAGUE = next(e for e in EMPLOYERS if e["behaviour"] == "vague")             # D54: code reads only part of it
+EMPLOYERS = [e for e in EMPLOYERS if e["behaviour"] != "vague"]
 
 
 @pytest.mark.parametrize("employer", EMPLOYERS, ids=lambda e: e["employer_id"])
@@ -172,6 +174,43 @@ def test_each_seeded_employer_gets_its_expected_outcome(employer):
     expected = employer["expected_outcome"]
     assert outcome == {"qualified": QUALIFIED, "declined": DECLINED, "escalated": HUMAN_REVIEW,
                        "human_review": HUMAN_REVIEW}[expected.split()[0]]
+
+
+def test_code_reads_only_part_of_the_vague_reply_and_never_guesses_the_rest():
+    found, sources = facts.from_text(" ".join(simulator.scripted_turns(VAGUE)))
+    assert found == {"destination_country": "QA", "registration_number": "EMP-QA-2020-518230", "roles": ["Electrician"],
+                     "workers": None, "hiring_evidence": None, "start_date": None, "prior_visa_refusal": None}
+    assert all(m["source"] == "code" for m in sources.values())
+    assert not facts.ready_to_qualify(found)                     # code alone does not know the worker count
+
+
+def test_offline_fakellm_extracts_the_rest_of_the_vague_reply(seeded):
+    """FakeLLM's scripted extraction (data/seed/fake_llm_extractions.json) fills only the facts code missed,
+    with the same confidence threshold and shape checks as a real model; it never overrides code."""
+    from app import db
+    from app.llm import FakeLLM
+    db.conn().execute("INSERT INTO conversations(employer_id, case_id, role, text, created_at) VALUES (?, ?, ?, ?, ?)",
+                      ("MOCK-EMP-013", "CV", "client", VAGUE["vague_reply"], "now"))
+    found, sources = facts.from_case("CV", FakeLLM())
+    assert (found["workers"], found["hiring_evidence"]) == (40, "approved_headcount")
+    assert {k: m["source"] for k, m in sources.items()} == {
+        "destination_country": "code", "registration_number": "code", "roles": "code",
+        "workers": "AI", "hiring_evidence": "AI"}
+    assert sources["workers"] == {"source": "AI", "confidence": 0.72, "model": "FakeLLM (offline, scripted)"}
+    assert found["roles"] == ["Electrician"]                     # the model's roles answer is ignored: code had one
+    assert found["start_date"] is None                            # "starting in spring" is not a date: left empty
+    r = qualification.qualify(found, sources=sources)
+    assert (r["outcome"], r["decided_by"], r["score"]) == (QUALIFIED, "score", 90)
+    assert r["verify_facts"] == ["workers", "hiring_evidence"]   # D54: Approve waits for the reviewer
+
+
+def test_offline_fakellm_extracts_nothing_from_any_other_email(seeded):
+    from app import db
+    from app.llm import FakeLLM
+    db.conn().execute("INSERT INTO conversations(employer_id, case_id, role, text, created_at) VALUES "
+                      "('E', 'CX', 'client', 'We need help with UAE visas, roughly forty people.', 'now')")
+    found, sources = facts.from_case("CX", FakeLLM())
+    assert found["workers"] is None and all(m["source"] == "code" for m in sources.values())
 
 
 def test_ready_to_qualify():
@@ -255,7 +294,12 @@ def test_a_verified_hard_rule_still_declines_when_another_is_unverified():
 
 def test_ai_extracted_facts_that_break_no_hard_rule_are_scored_normally():
     r = qualification.qualify(good(), today=TODAY, sources={k: AI for k in good()})
-    assert r["decided_by"] == "score" and r["verify_facts"] == []
+    assert (r["decided_by"], r["outcome"]) == ("score", QUALIFIED)
+    # D54: scored normally, but every AI fact must be confirmed or corrected before Approve
+    assert r["verify_facts"] == [k for k in qualification.AI_CHECKED_FACTS if good()[k] is not None]
+    assert "Before approving, a reviewer must confirm or correct the AI-extracted" in r["reasons"][1]
+    mixed = qualification.qualify(good(), today=TODAY, sources={"workers": AI, "roles": {"source": "reviewer_confirmed"}})
+    assert mixed["verify_facts"] == ["workers"]
 
 
 @pytest.mark.parametrize("field, value", [("workers", 0), ("hiring_evidence", "verbal promise")])

@@ -229,7 +229,13 @@ class DecisionBody(BaseModel):
 def _with_case(item: dict[str, Any]) -> dict[str, Any]:
     row = db.q1("SELECT c.state, c.flags, l.company, l.full_name, l.email_norm, l.id AS lead_id FROM cases c "
                 "JOIN leads l ON l.id = c.lead_id WHERE c.id=?", (item["case_id"],)) or {}
-    return {**item, "case": row}
+    out = {**item, "case": row}
+    if item["kind"] == "qualification" and item["status"] == "pending" and item["payload"].get("verify_facts"):
+        # D54: the employer's own words beside the AI-extracted facts, so the reviewer checks the facts
+        # against the source (this case's client only; staff roles only).
+        out["client_said"] = [r["text"] for r in db.q("SELECT text FROM conversations WHERE case_id=? AND role='client' "
+                                                      "ORDER BY id DESC LIMIT 3", (item["case_id"],))][::-1]
+    return out
 
 
 @app.get("/api/review")
@@ -557,6 +563,20 @@ def api_demo_start(body: ResetBody, user: dict = Depends(auth.require_role("admi
         raise HTTPException(status_code=409, detail=str(e)) from None
     except demo_reset.ResetDisabled as e:
         raise HTTPException(status_code=403, detail=str(e)) from None
+
+
+@app.get("/api/admin/demo/ai")
+def api_demo_ai_status(user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    return demo_path.ai_status()
+
+
+@app.post("/api/admin/demo/ai/next")
+def api_demo_ai_next(user: dict = Depends(auth.require_role("admin"))) -> dict[str, Any]:
+    """Optional branch "Show AI extraction" (D54): never resets anything."""
+    try:
+        return demo_path.ai_advance(user["id"])
+    except demo_reset.Busy as e:
+        raise HTTPException(status_code=409, detail=str(e)) from None
 
 
 @app.post("/api/admin/demo/next")

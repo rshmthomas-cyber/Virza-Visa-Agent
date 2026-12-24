@@ -351,14 +351,14 @@ async function renderSimulator() {
 const KIND_TITLE = { qualification: "Approve the qualification", form_approval: "Sign off the whole form",
   possible_opt_out: "Possible opt-out (on hold)", handover: "Question for a person", tough_case: "Tough case" };
 const DECISION_LABEL = { approve: "Approve", send_back: "Send the form back", reject: "Reject", edit: "Edit facts and re-score",
-  confirm_facts: "Confirm the fact is correct", resume: "Not an opt-out: resume", confirm_opt_out: "Confirm opt-out", resolve: "Mark handled" };
+  confirm_facts: "Confirm all amber facts", resume: "Not an opt-out: resume", confirm_opt_out: "Confirm opt-out", resolve: "Mark handled" };
 const PRIMARY_DECISION = { qualification: "approve", form_approval: "approve", possible_opt_out: "resume", handover: "resolve", tough_case: "resolve" };
 const FACT_FIELDS = [["destination_country", "Destination (code)"], ["registration_number", "Registration number"],
   ["roles", "Roles (comma separated)"], ["workers", "Workers"], ["hiring_evidence", "Hiring evidence"],
   ["start_date", "Start date (YYYY-MM-DD)"], ["prior_visa_refusal", "Prior visa refusal"]];
 
 // Where each fact came from (app/facts.py). AI-extracted facts are marked so the reviewer verifies them.
-const SOURCE_LABEL = { AI: "AI-extracted", code: "Read by code", reviewer: "Reviewer-edited" };
+const SOURCE_LABEL = { AI: "AI-extracted", code: "Read by code", reviewer: "Reviewer-edited", reviewer_confirmed: "Confirmed by reviewer" };
 
 function sourceTag(src) {
   if (!src) { return '<span class="muted">not provided</span>'; }
@@ -367,40 +367,55 @@ function sourceTag(src) {
     return `<span class="pill src-ai" title="Extracted by ${esc(src.model || "the model")}; not confirmed by code">${label} · ${esc(src.confidence)}</span>
       <span class="pill sim">verify</span>`;
   }
-  if (src.source === "reviewer") { return pill("src-person", `${label} · ${src.by}`); }
+  if (src.source === "reviewer" || src.source === "reviewer_confirmed") {
+    return pill("src-person", `${label} · ${src.by}`, src.was === "AI" ? "Was AI-extracted; checked by a person" : "");
+  }
   return pill("src-code", label, src.evidence || "");
 }
 
-function qualificationHtml(p) {
+function qualificationHtml(p, item) {
+  const verify = p.verify_facts || [];
+  const act = item && canDecide() && item.status === "pending";
   const outcomePill = p.outcome === "qualified" ? "ok" : p.outcome === "declined" ? "bad" : "warn";
   const checks = (p.checks || []).map((c) => `<tr><td>${esc(c.check.replace(/_/g, " "))}</td><td>${c.points}/${c.max}</td>
       <td>${pill(c.result === "pass" ? "ok" : c.result === "fail" ? "bad" : "info", c.result)}</td><td>${esc(c.reason)}</td></tr>`).join("");
   const facts = FACT_FIELDS.map(([k, label]) => {
     const v = (p.facts || {})[k];
     const src = (p.sources || {})[k];
-    return `<tr class="${src && src.source === "AI" ? "need" : ""}"><td>${esc(label)}</td><td>${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}</td><td>${sourceTag(src)}</td></tr>`;
+    const todo = verify.includes(k);
+    // D54: amber rows are AI-extracted facts the reviewer must Confirm or Correct before Approve is offered.
+    const btns = !act ? "" : todo && v != null
+      ? `<button type="button" class="small" data-confirm-fact="${k}" data-item="${esc(item.id)}">Confirm</button>
+         <button type="button" class="link" data-correct-fact="${k}">Correct</button>`
+      : `<button type="button" class="link" data-correct-fact="${k}">Correct</button>`;
+    return `<tr class="${todo ? "need" : ""}"><td>${esc(label)}</td><td>${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}</td><td>${sourceTag(src)}</td>${act ? `<td class="nowrap">${btns}</td>` : ""}</tr>`;
   }).join("");
+  const nAi = verify.length;
+  const counts = nAi ? `<p class="counts">${pill("warn", `${nAi} AI-extracted fact${nAi === 1 ? "" : "s"} to confirm or correct`)}
+      <span class="muted">Approve appears once every amber fact is confirmed or corrected.</span></p>` : "";
+  const said = item && (item.client_said || []).length ? `<details class="tech" open><summary>What the employer wrote (check the facts against this)</summary>
+      ${item.client_said.map((t) => `<blockquote class="said">${esc(t)}</blockquote>`).join("")}</details>` : "";
   return `<p>${pill(outcomePill, `${p.outcome} · ${p.score}/100`)} <span class="muted">decided by ${esc(p.decided_by)} in code (app/qualification.py)</span></p>
     ${(p.reasons || []).length ? `<ul class="reasons">${p.reasons.slice(0, 1 + (p.escalations || []).length).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
-    <h3>Facts used</h3>
-    <table class="steps"><thead><tr><th>Fact</th><th>Value</th><th>Source</th></tr></thead><tbody>${facts}</tbody></table>
+    <h3>Facts used</h3>${counts}
+    <table class="steps"><thead><tr><th>Fact</th><th>Value</th><th>Source</th>${act ? "<th></th>" : ""}</tr></thead><tbody>${facts}</tbody></table>${said}
     <details><summary class="muted">Score breakdown</summary>
       <table class="steps"><thead><tr><th>Check</th><th>Points</th><th>Result</th><th>Reason</th></tr></thead><tbody>${checks}</tbody></table></details>`;
 }
 
 function editFormHtml(item) {
   const f = item.payload.facts || {};
-  return `<details class="how"><summary>Edit facts (re-scored by the same code; never approves)</summary><div class="edit-grid">
+  return `<details class="how" data-edit><summary>Correct facts (re-scored by the same code; never approves)</summary><div class="edit-grid">
     ${FACT_FIELDS.map(([k, label]) => {
       const v = Array.isArray(f[k]) ? f[k].join(", ") : f[k] ?? "";
       if (k === "prior_visa_refusal") {
-        return `<label>${esc(label)} <input type="checkbox" data-fact="${k}" ${f[k] ? "checked" : ""}></label>`;
+        return `<label>${esc(label)} <input type="checkbox" data-fact="${k}" data-was="${f[k] ? "true" : "false"}" ${f[k] ? "checked" : ""}></label>`;
       }
       if (k === "hiring_evidence") {
-        return `<label>${esc(label)} <select data-fact="${k}">${["", "offer_letter", "approved_headcount"].map((o) =>
+        return `<label>${esc(label)} <select data-fact="${k}" data-was="${esc(f[k] || "")}">${["", "offer_letter", "approved_headcount"].map((o) =>
           `<option value="${o}" ${o === (f[k] || "") ? "selected" : ""}>${o || "(none)"}</option>`).join("")}</select></label>`;
       }
-      return `<label>${esc(label)} <input data-fact="${k}" value="${esc(v)}"></label>`;
+      return `<label>${esc(label)} <input data-fact="${k}" data-was="${esc(v)}" value="${esc(v)}"></label>`;
     }).join("")}</div>
     <button type="button" class="secondary" data-decide="edit" data-item="${esc(item.id)}">Save edits and re-score</button>
     <p class="muted">A declined result is declined; anything else comes back as a new item to approve.</p></details>`;
@@ -419,11 +434,12 @@ async function renderReview() {
   const box = document.getElementById("pending");
   box.innerHTML = data.pending.map((item) => {
     const c = item.case || {};
-    const body = item.kind === "qualification" ? qualificationHtml(item.payload)
+    const body = item.kind === "qualification" ? qualificationHtml(item.payload, item)
       : item.kind === "form_approval" ? `<p>${pill("ok", `${item.payload.auto_verified_fields} verified by code`)} ${pill("src-person", `${item.payload.reviewed_fields} confirmed or corrected by a reviewer`)}</p>
           <p><a href="#case/${esc(item.case_id)}/form">Open the form</a> and check it. <strong>Approve form</strong> signs it off under your name; only then are officer-call slots offered.</p>`
       : (item.payload.questions || []).length ? `<ul class="reasons">${item.payload.questions.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>` : "";
-    const primary = PRIMARY_DECISION[item.kind] && item.decisions.includes(PRIMARY_DECISION[item.kind]) ? PRIMARY_DECISION[item.kind] : item.decisions.find((d) => d !== "edit");
+    const primary = PRIMARY_DECISION[item.kind] && item.decisions.includes(PRIMARY_DECISION[item.kind]) ? PRIMARY_DECISION[item.kind]
+      : item.decisions.includes("confirm_facts") ? "confirm_facts" : item.decisions.find((d) => d !== "edit");
     const buttons = readOnly ? "" : item.decisions.filter((d) => d !== "edit").map((d) => {
       const label = item.kind === "form_approval" && d === "approve" ? "Approve form" : (DECISION_LABEL[d] || d);
       const cls = d === primary ? "" : ["reject", "confirm_opt_out", "send_back"].includes(d) ? "secondary danger" : "secondary";
@@ -443,14 +459,29 @@ async function renderReview() {
     <td>${pill(["approved", "edited"].includes(i.status) ? "ok" : i.status === "rejected" ? "bad" : "info", DECISION_LABEL[i.decision] || i.decision)}</td>
     <td>${pill("src-person", i.decided_by)}</td><td>${esc(i.decision_note)}</td></tr>`).join("")}</tbody></table>` : '<p class="muted">No decisions yet.</p>';
 
-  box.querySelectorAll("[data-decide]").forEach((b) => {
+  box.querySelectorAll("[data-correct-fact]").forEach((b) => {
+    b.onclick = () => {
+      const ed = b.closest(".item").querySelector("[data-edit]");
+      if (!ed) { return; }
+      ed.open = true;
+      const input = ed.querySelector(`[data-fact="${b.dataset.correctFact}"]`);
+      if (input) { input.focus(); input.scrollIntoView({ block: "center" }); }
+    };
+  });
+  box.querySelectorAll("[data-decide], [data-confirm-fact]").forEach((b) => {
     b.onclick = async () => {
       const wrap = b.closest(".item");
       const body = { decision: b.dataset.decide, note: wrap.querySelector("[data-note]").value };
       if (body.decision === "edit") {
+        // Only the fields the reviewer changed: an unchanged field keeps its source (code or AI), D54.
         body.facts = {};
-        wrap.querySelectorAll("[data-fact]").forEach((el) => { body.facts[el.dataset.fact] = el.type === "checkbox" ? el.checked : el.value; });
+        wrap.querySelectorAll("[data-fact]").forEach((el) => {
+          const v = el.type === "checkbox" ? el.checked : el.value;
+          if (String(v) !== el.dataset.was) { body.facts[el.dataset.fact] = v; }
+        });
+        if (!Object.keys(body.facts).length) { document.getElementById("review-result").innerHTML = notice("warn", "Nothing changed: edit a value first."); return; }
       }
+      if (b.dataset.confirmFact) { body.decision = "confirm_facts"; body.confirm = [b.dataset.confirmFact]; }
       if ((body.decision === "reject" || body.decision === "confirm_opt_out") &&
           !confirm(`${DECISION_LABEL[body.decision]} for ${b.dataset.item}? The employer is emailed (or outreach stops).`)) { return; }
       try {
@@ -770,7 +801,13 @@ async function renderDemo() {
     <div id="demo-tip"></div>
     <div class="toolbar top"><button type="button" id="demo-next">Run to the next human step</button>
       <button type="button" class="secondary" id="demo-start">Start again (resets the sandbox)</button></div>
-    <div id="demo-msg" class="result"></div><div id="demo-steps">Loading…</div></div>`;
+    <div id="demo-msg" class="result"></div><div id="demo-steps">Loading…</div></div>
+    <div class="card"><h2>Optional: Show AI extraction ${pill("src-ai", "AI")}</h2>
+      <p class="muted">A second lead, Sample Desert Contracting, replies in vague words. Code reads only some facts; the AI extracts
+      the rest (offline: a fixed scripted extraction). The reviewer then confirms or corrects the amber AI facts before approving.
+      Nothing is reset.</p>
+      <div class="toolbar"><button type="button" class="secondary" id="ai-next">Show AI extraction</button></div>
+      <div id="ai-msg" class="result"></div><div id="ai-steps"></div></div>`;
   const next = document.getElementById("demo-next");
   const startBtn = document.getElementById("demo-start");
   const show = (st) => {
@@ -801,8 +838,35 @@ async function renderDemo() {
     if (prompt("This resets all demo data. Type RESET to start.") !== "RESET") { return; }
     busy(true);
     try { after(await (await api("/api/admin/demo/start", { confirm: "RESET" })).json()); } catch (e) { msg("bad", e.message); } finally { busy(false); }
+    try { aiShow(await (await api("/api/admin/demo/ai")).json()); } catch (e) { /* the branch box keeps its last state */ }
   };
   try { show(await (await api("/api/admin/demo")).json()); } catch (e) { msg("bad", e.message); }
+  // Optional branch (D54): its own small list of steps; the reviewer's step happens on the Review page.
+  const aiBtn = document.getElementById("ai-next");
+  const aiShow = (st, ran) => {
+    const w = st.waiting_for;
+    const head = st.finished ? notice("ok", "Done: the reviewer checked the AI-extracted facts and approved.")
+      : st.off_path ? notice("bad", `The branch stopped (case ${esc(String(st.state).replace(/_/g, " "))}). Open the tracker to see why.`)
+      : w ? notice("warn", `<strong>Your turn (${esc(w.role)}).</strong> ${esc(w.action)}. <a href="${esc(w.where)}">Go there</a>.`) : "";
+    document.getElementById("ai-steps").innerHTML = `${head}<ol class="demo-steps">${st.steps.map((s) => {
+      const cur = s.id === st.current;
+      const state = s.done ? pill("ok", "done") : cur ? pill(s.human ? "warn" : "info", s.human ? `${s.role} must act` : "next") : pill("info", "to do");
+      const by = s.human ? pill("src-person", s.role) : pill(String(s.by).includes("AI") ? "src-ai" : String(s.by).includes("employer") ? "src-employer" : "src-code", s.by);
+      return `<li class="${s.done ? "done" : cur ? "current" : ""}">${state} ${by} <span>${esc(s.what)}</span></li>`;
+    }).join("")}</ol><p class="muted">Case ${esc(st.case_id)} · ${esc(String(st.state ?? "not imported yet").replace(/_/g, " "))} · <a href="${esc(st.tracker)}">open the tracker</a></p>`;
+    aiBtn.disabled = !!st.finished || !!st.waiting_for || !!st.off_path;
+    aiBtn.textContent = st.state && aiStarted(st) ? "Continue AI extraction" : "Show AI extraction";
+    const m = document.getElementById("ai-msg");
+    m.innerHTML = st.error ? notice("bad", esc(st.error)) : ran && ran.length ? notice("ok", `Ran: ${esc(ran.join(", "))}.`) : "";
+  };
+  const aiStarted = (st) => st.steps.some((s) => s.done && s.id !== "ai_import");
+  try { aiShow(await (await api("/api/admin/demo/ai")).json()); } catch (e) { document.getElementById("ai-msg").innerHTML = notice("bad", esc(e.message)); }
+  aiBtn.onclick = async () => {
+    aiBtn.disabled = true;
+    document.getElementById("ai-msg").innerHTML = notice("info", "Running… (please wait)");
+    try { const st = await (await api("/api/admin/demo/ai/next", {})).json(); aiShow(st, st.ran); }
+    catch (e) { document.getElementById("ai-msg").innerHTML = notice("bad", esc(e.message)); aiBtn.disabled = false; }
+  };
   startBtn.onclick = doStart;
   next.onclick = async () => {
     if (next.dataset.start) { await doStart(); return; }

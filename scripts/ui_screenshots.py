@@ -7,7 +7,9 @@ What it does:
      hash embeddings, its own demo passwords). Your var/ folder, .env passwords and Gemini key are not used.
   2. Opens three browser contexts (admin, reviewer, officer), like three windows, and runs the guided
      demo for Example Corp: admin starts it, the reviewer clicks Approve and Approve form in the UI,
-     admin continues, the officer records the outcome. Harbor HVAC (fictional) is taken to its documents
+     admin continues, the officer records the outcome. Then the optional "Show AI extraction" branch
+     (the reviewer confirms one AI-extracted fact and corrects another in the UI, then approves).
+     Harbor HVAC (fictional) is taken to its documents
      so the failing checks and the form's "need you" rows are on screen too.
   3. Saves a full-page PNG of every page at each point, plus the SAMPLE passport and offer letter.
 
@@ -136,6 +138,30 @@ def main(out: Path) -> list[str]:
             shot("admin", "demo", "admin-guided-demo-finished")
             shot("reviewer", "tracker/CASE-LI-001", "reviewer-tracker")
             shot("reviewer", "case/CASE-LI-001/overview", "reviewer-case-closed")
+
+            # Optional branch "Show AI extraction" (D54): a vague reply; the offline FakeLLM extracts what code
+            # could not; the reviewer confirms one AI fact, corrects the other in the UI, then approves.
+            win["admin"].goto(f"{BASE}/app#demo")
+            win["admin"].reload()
+            win["admin"].wait_for_load_state("networkidle")
+            click("admin", "Show AI extraction")
+            shot("admin", "demo", "admin-guided-demo-ai-branch-waiting")
+            shot("reviewer", "review", "reviewer-review-ai-extracted-facts")
+            rv = win["reviewer"]
+            rv.locator("[data-confirm-fact=hiring_evidence]").first.click()
+            rv.wait_for_load_state("networkidle")
+            rv.wait_for_timeout(600)
+            rv.locator("[data-correct-fact=workers]").first.click()
+            rv.locator("[data-edit] [data-fact=workers]").first.fill("42")
+            rv.locator("[data-edit] [data-fact=roles]").first.fill("Electrician, Registered Nurse")
+            rv.get_by_role("button", name="Save edits and re-score").first.click()
+            rv.wait_for_load_state("networkidle")
+            rv.wait_for_timeout(600)
+            path = out / f"{len(shots) + 1:02d}-reviewer-review-ai-facts-checked.png"
+            rv.screenshot(path=str(path), full_page=True)
+            shots.append(path.name)
+            click("reviewer", "Approve")
+            shot("admin", "demo", "admin-guided-demo-ai-branch-done")
 
             # A case with problems: Harbor HVAC (expired passport, missing photo, name mismatch).
             r = api["reviewer"]

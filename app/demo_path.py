@@ -18,6 +18,13 @@ Robustness (fix after the M6 browser test, D50):
 - A step that fails is audited (demo_step_failed) and reported as a message, never a 500.
 - A hold (possible opt-out) is shown as a human step for the reviewer, not a silent stall.
 - Each human step says which role must act; approvals are the reviewer's alone (D51).
+
+Optional branch "Show AI extraction" (D54): a second lead, Sample Desert Contracting, replies in vague,
+unstructured words. Code reads only some facts (country from "Doha", the registration number,
+"electricians"); the model extracts the rest (about forty workers, an approved headcount). Offline,
+FakeLLM gives a fixed scripted extraction for exactly this email. The case stops on the Review page
+with the AI-extracted facts in amber: the reviewer confirms or corrects them, and only then can approve.
+The branch never resets anything, so it can run before, during or after the main path.
 """
 from __future__ import annotations
 
@@ -158,4 +165,83 @@ def start(actor: str) -> dict[str, Any]:
         return _advance(actor)
 
 
-__all__ = ["status", "advance", "start", "documents", "scheduling"]
+# ---------------------------------------------------------------- optional branch: Show AI extraction (D54)
+AI_LEAD, AI_CASE = "LEAD-LI-022", "CASE-LI-022"
+
+
+def _ai_state() -> str | None:
+    case = cases.get(AI_CASE)
+    return case["state"] if case else None
+
+
+def _ai_case() -> dict[str, Any] | None:
+    return cases.get(AI_CASE)
+
+
+AI_STEPS: list[tuple[str, str, str, Any, Any, str]] = [
+    ("ai_import", "code", "Import the mock LinkedIn profiles (only if not done yet; nothing is reset)",
+     lambda s: s is not None, _import, ""),
+    ("ai_outreach", "AI / template", "Write and send the first email to Sample Desert Contracting, with the AI disclosure",
+     lambda s: _rank(s) >= _rank("outreach_sent"), lambda a: outreach.start_outreach(AI_LEAD, actor=a), ""),
+    ("ai_reply", "employer + code + AI",
+     "A vague reply (\"about forty-odd people, mostly electricians and a few nurses, for our Doha site, starting in "
+     "spring\"): code reads the country, registration number and electricians; the AI extracts the worker count "
+     "and the hiring evidence; qualification is still decided in code",
+     lambda s: _rank(s) >= _rank("human_review") or s == "declined",
+     lambda a: simulator.reply(AI_LEAD, actor="simulator", turn=0), ""),
+    ("ai_verify", "person", "Reviewer: confirm or correct each amber AI-extracted fact, then approve",
+     lambda s: _rank(s) >= _rank("documents_requested") or s == "declined", None, "#review"),
+]
+AI_ACTION = ("Sign in as reviewer, open Review and check the amber AI-extracted facts against the employer's words: "
+             "Confirm each one that is right, Correct the ones that are not (the email also mentions nurses), then Approve")
+
+
+def ai_status() -> dict[str, Any]:
+    state = _ai_state()
+    steps, current = [], None
+    for sid, by, what, done, run, where in AI_STEPS:
+        is_done = bool(done(state))
+        if not is_done and current is None:
+            current = sid
+        steps.append({"id": sid, "by": by, "what": what, "done": is_done, "human": run is None, "where": where,
+                      "role": "reviewer" if run is None else None, "action": AI_ACTION if run is None else None})
+    case = _ai_case()
+    held = bool(case) and HOLD_FLAG in (case.get("flags") or [])
+    waiting = None
+    if current is not None:
+        if held:
+            waiting = {"role": "reviewer", "where": "#review",
+                       "action": "The case is on hold (a reply may be an opt-out). Sign in as reviewer and resolve it "
+                                 "on the Review page, then continue."}
+        elif next(s for s in steps if s["id"] == current)["human"]:
+            waiting = {"role": "reviewer", "where": "#review", "action": AI_ACTION}
+    stuck = state is not None and current == "ai_reply" and _rank(state) >= _rank("conversation") \
+        and _rank(state) < _rank("human_review")
+    return {"case_id": AI_CASE, "state": state, "steps": steps, "current": current, "finished": current is None,
+            "waiting_for": waiting, "off_path": stuck or state == "declined", "tracker": f"#tracker/{AI_CASE}"}
+
+
+def ai_advance(actor: str) -> dict[str, Any]:
+    """Run the branch's automatic steps until the reviewer's step. Never resets the sandbox."""
+    with demo_reset.exclusive():
+        ran: list[str] = []
+        for _ in range(len(AI_STEPS)):
+            st = ai_status()
+            if st["finished"] or st["off_path"] or st["waiting_for"]:
+                break
+            step = next(s for s in AI_STEPS if s[0] == st["current"])
+            try:
+                step[4](actor)
+            except Exception as e:                       # never a 500 (as in _advance)
+                audit.record(actor, "demo_step_failed", case_id=AI_CASE,
+                             detail={"step": step[0], "error": type(e).__name__, "message": str(e)[:300]})
+                return {**ai_status(), "ran": ran,
+                        "error": f"Step '{step[0]}' failed ({type(e).__name__}: {str(e)[:200]}). Click again to retry."}
+            ran.append(step[0])
+            audit.record(actor, "demo_step", case_id=AI_CASE, detail={"step": step[0], "branch": "ai_extraction"})
+            if ai_status()["current"] == step[0]:
+                break
+        return {**ai_status(), "ran": ran, "error": None}
+
+
+__all__ = ["status", "advance", "start", "ai_status", "ai_advance", "documents", "scheduling"]

@@ -255,6 +255,29 @@
         "start_in_days": 60,
         "prior_visa_refusal": false
       }
+    },
+    {
+      "employer_id": "MOCK-EMP-013",
+      "company": "Sample Desert Contracting (fictional)",
+      "domain": "sample-desert.example",
+      "contact_profile_id": "MOCK-LI-022",
+      "contact_email": "ops@sample-desert.example",
+      "behaviour": "vague",
+      "test_purpose": "Vague, unstructured reply: code reads only some facts, the AI extracts the rest (worker count, hiring evidence); the reviewer confirms or corrects the AI facts before approving (D54)",
+      "expected_outcome": "qualified (score 90) with AI-extracted facts to verify, then human review",
+      "vague_reply": "Hi, thanks for reaching out. Honestly we're still working it out, but we need about forty-odd people, mostly electricians and a few nurses, for our Doha site, starting in spring. Management has signed off the headcount for the year. Our registration is EMP-QA-2020-518230 if that helps. What would you need from us?",
+      "facts": {
+        "destination_country": "QA",
+        "registration_number": "EMP-QA-2020-518230",
+        "roles": [
+          "Electrician",
+          "Registered Nurse"
+        ],
+        "workers": 42,
+        "hiring_evidence": "approved_headcount",
+        "start_in_days": null,
+        "prior_visa_refusal": false
+      }
     }
   ]
 }

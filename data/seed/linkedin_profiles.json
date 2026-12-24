@@ -273,6 +273,19 @@
       "company_size": "51-200",
       "hiring_signal": "Hiring electricians and taxi drivers for Dubai",
       "posted_days_ago": 4
+    },
+    {
+      "profile_id": "MOCK-LI-022",
+      "full_name": "Test HR Contact 22",
+      "headline": "Site Operations Manager at Sample Desert Contracting (fictional)",
+      "company": "Sample Desert Contracting (fictional)",
+      "company_domain": "sample-desert.example",
+      "email": "ops@sample-desert.example",
+      "location": "Doha, Qatar",
+      "industry": "Construction",
+      "company_size": "201-500",
+      "hiring_signal": "Growing the team at our Doha site: electricians and nurses",
+      "posted_days_ago": 9
     }
   ]
 }

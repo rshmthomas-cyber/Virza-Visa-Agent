@@ -18,6 +18,8 @@ Decision order (BUILD_BRIEF section 6, docs/DECISIONS.md D12, D35 and D39):
      tough case, the unapproved roles are listed).
   3. Otherwise by score: >= 70 qualified (still reviewed by a human before visa work starts);
      40-69 human reviewer; < 40 declined with reasons.
+  Whenever the case goes to a person, every fact that is still only AI-extracted is listed in
+  verify_facts: the reviewer confirms or corrects it before Approve is possible (D54).
 Every outcome keeps the score, each check's points and result, and plain-English reasons.
 
 `facts` (what we know about the employer; each may be None when not provided):
@@ -46,7 +48,9 @@ CHECK_FACT = {"hiring_need": "hiring_evidence", "number_of_workers": "workers", 
               "eligibility_occupation": "roles", "eligibility_registration": "registration_number", "timeline": "start_date"}
 FACT_LABEL = {"destination_country": "destination country", "registration_number": "registration number",
               "roles": "roles", "hiring_evidence": "hiring evidence", "workers": "number of workers",
-              "start_date": "planned start date"}
+              "start_date": "planned start date", "prior_visa_refusal": "prior visa refusal"}
+AI_CHECKED_FACTS = ("destination_country", "registration_number", "roles", "workers", "hiring_evidence", "start_date",
+                    "prior_visa_refusal")
 
 
 def is_verified(field: str, sources: dict[str, Any] | None) -> bool:
@@ -209,6 +213,15 @@ def qualify(facts: dict[str, Any], today: date | None = None, rules: dict[str, A
             lead = [{QUALIFIED: f"Score {score}/100 is 70 or more: qualifies, subject to human review.",
                  HUMAN_REVIEW: f"Score {score}/100 is between 40 and 69: a human reviewer decides.",
                  DECLINED: f"Score {score}/100 is under 40: declined."}[outcome]]
+
+    # D54: nothing is approved on an unchecked model reading. Whatever the route to a person, every fact
+    # that is still only AI-extracted must be confirmed or corrected by the reviewer before Approve.
+    # (A D39 "verify_fact" item keeps only the deciding fact: once the rule has run, the next item lists the rest.)
+    if outcome != DECLINED and decided_by != VERIFY_FACT:
+        verify_facts = [f for f in AI_CHECKED_FACTS if facts.get(f) is not None and not is_verified(f, sources)]
+        if verify_facts:
+            lead = lead + [f"Before approving, a reviewer must confirm or correct the AI-extracted "
+                           f"{', '.join(FACT_LABEL[f] for f in verify_facts)}."]
 
     return {"score": score, "outcome": outcome, "decided_by": decided_by, "hard_decline": hard,
             "verify_facts": verify_facts, "escalations": escalate, "unapproved_roles": unapproved, "checks": checks,

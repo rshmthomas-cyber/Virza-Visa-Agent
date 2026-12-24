@@ -62,4 +62,4 @@ def test_mock_linkedin_endpoint_serves_the_profiles(client):
     from conftest import login
     login(client, "reviewer")
     body = client.get("/mock/linkedin/profiles").json()
-    assert body["count"] == 21 and body["profiles"][0]["profile_id"] == "MOCK-LI-001"
+    assert body["count"] == 22 and body["profiles"][0]["profile_id"] == "MOCK-LI-001"

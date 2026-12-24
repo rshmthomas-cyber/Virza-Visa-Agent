@@ -9,10 +9,10 @@ def imported(seeded):
     return leads.import_leads()
 
 
-def test_import_reads_20_profiles_and_keeps_19_leads(imported):
-    assert imported == {"imported": 20, "duplicates": 1, "profiles_read": 21}
-    assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 20
-    assert db.q1("SELECT COUNT(*) AS n FROM cases WHERE state='lead_imported'")["n"] == 20
+def test_import_reads_22_profiles_and_keeps_21_leads(imported):
+    assert imported == {"imported": 21, "duplicates": 1, "profiles_read": 22}
+    assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 21
+    assert db.q1("SELECT COUNT(*) AS n FROM cases WHERE state='lead_imported'")["n"] == 21
 
 
 def test_duplicate_lead_in_import_one_record_and_one_email(imported):
@@ -30,8 +30,8 @@ def test_duplicate_lead_in_import_one_record_and_one_email(imported):
 
 def test_reimport_is_idempotent(imported):
     again = leads.import_leads()
-    assert again["imported"] == 0 and again["duplicates"] == 21
-    assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 20
+    assert again["imported"] == 0 and again["duplicates"] == 22
+    assert db.q1("SELECT COUNT(*) AS n FROM leads")["n"] == 21
 
 
 def test_leads_link_to_seeded_employers_or_get_their_own_client(imported):
@@ -61,7 +61,7 @@ def test_unapproved_roles_earn_no_role_points():
 
 def test_ranking_is_by_score_then_id(imported):
     ranked = leads.ranked_leads()
-    assert [r["rank"] for r in ranked] == list(range(1, 21))
+    assert [r["rank"] for r in ranked] == list(range(1, 22))
     assert all(a["score"] >= b["score"] for a, b in zip(ranked, ranked[1:]))
     assert ranked[-1]["id"] == "LEAD-LI-019"                   # student, no hiring signal: score 0
     assert ranked[-1]["score"] == 0
@@ -85,6 +85,6 @@ def test_roles_in_text_handles_plurals():
 def test_leads_api_returns_ranked_rows(client):
     from conftest import login
     login(client, "reviewer")
-    assert client.post("/api/leads/import").json()["imported"] == 20
+    assert client.post("/api/leads/import").json()["imported"] == 21
     rows = client.get("/api/leads").json()
     assert rows[0]["rank"] == 1 and rows[0]["state"] == "lead_imported" and rows[0]["opted_out"] is False

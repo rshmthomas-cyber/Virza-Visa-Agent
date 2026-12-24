@@ -308,6 +308,13 @@ def test_once_the_reviewer_corrects_the_fact_it_is_scored_normally(imported):
     assert (out["state"], out["outcome"], out["decided_by"], out["score"]) == ("human_review", "qualified", "score", 100)
     assert out["paused_for_review"] and _mails("LEAD-LI-001", "next_steps") == []   # still needs an approve click
     item = _item("CASE-LI-001")
+    # D54: the other facts are still only AI-extracted, so they are listed and Approve is not offered yet
+    assert item["payload"]["verify_facts"] == ["roles", "workers", "hiring_evidence", "start_date"]
+    assert "approve" not in item["decisions"]
+    with pytest.raises(review.ReviewError, match="unchecked model reading"):
+        review.decide(item["id"], "approve", "MOCK-REV-001")
+    review.decide(item["id"], "confirm_facts", "MOCK-REV-001", note="Checked against the email")
+    item = _item("CASE-LI-001")
     assert item["payload"]["verify_facts"] == [] and "approve" in item["decisions"]
     assert review.decide(item["id"], "approve", "MOCK-REV-001")["state"] == "documents_requested"
 

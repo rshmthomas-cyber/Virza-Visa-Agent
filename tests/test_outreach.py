@@ -24,7 +24,7 @@ def _mails_to(email):
 def test_run_outreach_contacts_leads_above_the_threshold(imported):
     result = outreach.run_outreach()
     below = db.q1("SELECT COUNT(*) AS n FROM leads WHERE score < ?", (outreach.OUTREACH_MIN_SCORE,))["n"]
-    assert result["sent"] == 20 - below and result["skipped_low_score"] == below > 0
+    assert result["sent"] == 21 - below and result["skipped_low_score"] == below > 0
     assert cases.get("CASE-LI-001")["state"] == "outreach_sent"
     assert cases.get("CASE-LI-019")["state"] == "lead_imported"         # score 0: not contacted
 

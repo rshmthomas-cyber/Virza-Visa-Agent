@@ -17,10 +17,10 @@ RULES = reference_data.load_rules()
 RESERVED_EMAIL = re.compile(r"@(example\.com|[a-z0-9-]+\.example|[a-z0-9-]+\.test)$")
 
 
-def test_mock_linkedin_has_20_profiles_with_exactly_one_duplicate():
-    assert len(PROFILES) == 21
+def test_mock_linkedin_has_22_profiles_with_exactly_one_duplicate():
+    assert len(PROFILES) == 22                     # 20 from the brief's personas, MOCK-LI-021 (D12), MOCK-LI-022 (D54)
     normalised = [p["email"].strip().lower() for p in PROFILES]
-    assert len(set(normalised)) == 20
+    assert len(set(normalised)) == 21
     assert normalised.count("hr@example.com") == 2
     assert PROFILES[0]["profile_id"] == "MOCK-LI-001" and PROFILES[0]["full_name"] == "Test HR Manager"
 
@@ -57,7 +57,7 @@ def test_seed_values_come_only_from_rules_json():
 def test_every_required_persona_is_present():
     facts = [e["facts"] for e in EMPLOYERS]
     pattern = reference_data.registration_pattern(RULES)
-    assert {e["behaviour"] for e in EMPLOYERS} == {"keen", "doubtful", "ineligible"}
+    assert {e["behaviour"] for e in EMPLOYERS} == {"keen", "doubtful", "ineligible", "vague"}
     assert any(f["prior_visa_refusal"] for f in facts)
     assert any((f["workers"] or 0) > RULES["batch"]["max_workers"] for f in facts)
     assert any(f["start_in_days"] is not None and f["start_in_days"] < RULES["timeline"]["min_days_to_start"] for f in facts)

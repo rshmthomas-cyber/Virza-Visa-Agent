@@ -85,9 +85,11 @@ class FakeLLM:
     """Deterministic stand-in. Same input -> same output, no network.
 
     Tests can pre-load replies: FakeLLM(json_replies=[{...}]) returns them in order from
-    generate_json(); when the list is empty it returns {}. generate() returns a fixed,
-    clearly labelled text built from the prompt, so drafts are reproducible.
-    Later milestones extend this with the scripted behaviour they need.
+    generate_json(). When the list is empty, generate_json() looks in
+    data/seed/fake_llm_extractions.json for a script whose marker text is in the prompt (the
+    vague seeded reply of MOCK-EMP-013, so the AI-extraction path works offline, D54) and
+    otherwise returns {}. generate() returns a fixed, clearly labelled text built from the
+    prompt, so drafts are reproducible.
     """
     name = "fake"
     offline = True          # callers use their deterministic template text instead of a model draft
@@ -106,7 +108,17 @@ class FakeLLM:
 
     def generate_json(self, system: str, prompt: str) -> dict[str, Any]:
         self.calls.append(("generate_json", system, prompt))
-        return self.json_replies.pop(0) if self.json_replies else {}
+        if self.json_replies:
+            return self.json_replies.pop(0)
+        for script in _extraction_scripts():
+            if script["when_prompt_contains"] in prompt:
+                return json.loads(json.dumps(script["reply"]))           # a copy: callers may change it
+        return {}
+
+
+def _extraction_scripts() -> list[dict[str, Any]]:
+    path = config.SEED_DIR / "fake_llm_extractions.json"
+    return json.loads(path.read_text(encoding="utf-8"))["scripts"] if path.exists() else []
 
 
 def build_llm() -> GeminiLLM | FakeLLM:

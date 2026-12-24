@@ -3,10 +3,12 @@
 The decision itself is code (app/qualification.py). This module only EXTRACTS facts, in two steps:
   1. Code (regular expressions) over the client's own emails: countries, registration number, roles
      (from rules.json), number of workers, offer letter / approved headcount, start date, prior refusal.
-  2. Only with a real model, and only for facts the code did NOT find: the LLM is asked for
+  2. Only for facts the code did NOT find, the LLM is asked for
      {"value", "confidence"} per fact. A value is used only if confidence >= AI_MIN_CONFIDENCE and it
      passes the same validation as code values. The LLM never overrides a fact code found, and it
      never sees an email that failed the injection screen. PII is tokenised before the call.
+     Offline, FakeLLM answers only for one seeded vague email (data/seed/fake_llm_extractions.json)
+     and extracts nothing from anything else, so the offline demo shows this path too (D54).
 Every fact carries where it came from: {"source": "code" | "AI" | "reviewer", "evidence"/"confidence"}.
 """
 from __future__ import annotations
@@ -104,7 +106,7 @@ def from_case(case_id: str, llm=None) -> tuple[dict[str, Any], dict[str, dict[st
         for k, v in f.items():
             if v is not None:
                 facts[k], meta[k] = v, m[k]
-    if llm is not None and not llm.offline:
+    if llm is not None:
         missing = [k for k in FIELDS if facts[k] is None and k != "prior_visa_refusal"]
         clean = [t for t in texts if not safety.screen_injection(t)]       # never send injected text to a model
         if missing and clean:
@@ -154,7 +156,12 @@ def _fill_with_llm(facts: dict[str, Any], meta: dict[str, Any], missing: list[st
         value = _valid(field, item.get("value"))
         if value is not None and confidence >= AI_MIN_CONFIDENCE:
             facts[field] = value
-            meta[field] = {"source": "AI", "confidence": round(confidence, 2), "model": getattr(llm, "model", llm.name)}
+            meta[field] = {"source": "AI", "confidence": round(confidence, 2), "model": _model_label(llm)}
+
+
+def _model_label(llm) -> str:
+    """Which model read the fact, as shown to the reviewer."""
+    return getattr(llm, "model", None) or ("FakeLLM (offline, scripted)" if llm.name == "fake" else llm.name)
 
 
 def ready_to_qualify(facts: dict[str, Any]) -> bool:

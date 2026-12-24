@@ -286,3 +286,14 @@ Regression tests cover a reply that crashed halfway, the case in `follow_up_1`, 
 - **Tracker:** shows key steps by default, without views and the "queued" half of every email.
 - **Navigation:** follows the journey (Leads, Mail, Review, Case, Tracker). The sandbox tools (Employer simulator, Officer simulation, Audit log, Guided demo) sit in their own group on the right.
 - **Checked in a browser:** `scripts/ui_screenshots.py` screenshots every page in headless Edge while walking the guided demo.
+
+## Before M7: the AI-extraction demo
+
+**D54. Nothing is approved on an unchecked model reading; the offline demo shows the AI path too.**
+- **The rule:** whenever qualification sends a case to a person (qualified, 40-69 or escalated), every fact that is still only AI-extracted is listed in `verify_facts`. Approve is not offered, and the API refuses it, until the reviewer has **confirmed** each fact (`reviewer_confirmed`) or **corrected** it (`reviewer`). Each confirm or correction re-runs the same code and opens a fresh item. D39's hard-rule case is unchanged: it lists only the deciding fact, and the rest follow on the next item.
+- **Only real changes count:** a correction keeps only the fields whose value changed, so a field sent back unchanged keeps its source. Correcting one fact can never quietly "verify" another. Confirm accepts only facts that are waiting to be verified.
+- **The reviewer sees the source:** while facts wait to be verified, the Review card shows the employer's own last emails (this client only) beside the amber rows, with Confirm / Correct on each row.
+- **Offline demo:** a second seeded lead, Sample Desert Contracting (MOCK-LI-022 / MOCK-EMP-013, behaviour `vague`), replies in loose words ("about forty-odd people, mostly electricians and a few nurses, for our Doha site, starting in spring"). Code reads the country (Doha), the registration number and "electricians". FakeLLM has one scripted extraction for exactly this email (`data/seed/fake_llm_extractions.json`): 40 workers (0.72) and an approved headcount (0.81). The scripted extraction goes through the same threshold and shape checks as a real model. Its roles answer is ignored, because code already found a role and the model never overrides code. "Spring" is not a date, so the start date stays empty. For any other email FakeLLM extracts nothing, so every other test and demo behaves as before. With Gemini configured, the real model does this extraction instead.
+- **Guided demo:** an optional "Show AI extraction" branch runs outreach and the vague reply for this lead without resetting anything, then stops for the reviewer.
+- *Why:* the brief says the model only extracts and a person approves. A model's reading of vague words is exactly what a person should check before visa work starts, and the demo should show that happening, not only describe it.
+

@@ -197,3 +197,7 @@ details.tech > summary { color: var(--muted); font-size: 12px; }
 .result:empty { display: none; }
 td.nowrap, .nowrap { white-space: nowrap; word-break: normal; }
 .toolbar input[type=checkbox] { flex: none; width: auto; }
+
+/* D54: the employer's own words beside AI-extracted facts on the Review page */
+blockquote.said { margin: 6px 0; padding: 8px 12px; border-left: 3px solid var(--ai); background: var(--ai-bg);
+  color: var(--text); font-style: italic; white-space: pre-wrap; }

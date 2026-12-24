@@ -160,3 +160,82 @@ def test_GATE_only_the_reviewer_approves_admin_is_read_only(client):
                        (f"/api/cases/CASE-LI-001/form/fields", {"worker_id": "w", "field": "f", "action": "confirm"})):
         assert admin.post(path, json=body).status_code == 403
     assert reviewer.post(f"/api/review/{item['id']}/decide", json={"decision": "approve"}).status_code == 200
+
+
+# ---------------------------------------------------------------- Optional branch: Show AI extraction (D54)
+def test_the_ai_extraction_branch_offline_reviewer_confirms_and_corrects_then_approves(client):
+    """Sample Desert Contracting replies vaguely. Code reads country, registration and "electricians";
+    the offline FakeLLM extracts the worker count and hiring evidence. The Review page lists those as
+    AI-extracted (amber); Approve is refused until the reviewer confirms or corrects every one."""
+    admin, rev = session("admin"), session("reviewer")
+    st = admin.get("/api/admin/demo/ai").json()
+    assert st["state"] is None and st["current"] == "ai_import"
+
+    st = admin.post("/api/admin/demo/ai/next").json()
+    assert st["error"] is None and st["ran"] == ["ai_import", "ai_outreach", "ai_reply"], st
+    assert st["state"] == "human_review" and st["waiting_for"]["role"] == "reviewer"
+    assert "Confirm each one" in st["waiting_for"]["action"]
+    assert admin.post("/api/admin/demo/ai/next").json()["ran"] == []           # waits for the person
+
+    item = next(i for i in rev.get("/api/review").json()["pending"] if i["case_id"] == demo_path.AI_CASE)
+    p = item["payload"]
+    assert (p["outcome"], p["score"], p["decided_by"]) == ("qualified", 90, "score")
+    assert p["verify_facts"] == ["workers", "hiring_evidence"]
+    assert {k: v["source"] for k, v in p["sources"].items()} == {
+        "destination_country": "code", "registration_number": "code", "roles": "code",
+        "workers": "AI", "hiring_evidence": "AI"}
+    assert p["sources"]["workers"]["model"] == "FakeLLM (offline, scripted)"
+    assert "approve" not in item["decisions"] and "confirm_facts" in item["decisions"]
+    assert "confirm or correct the number of workers, hiring evidence" in item["summary"]
+    assert any("forty-odd people" in t for t in item["client_said"])           # the source, beside the facts
+
+    # Approve is refused on an unchecked model reading, even through the API
+    res = rev.post(f"/api/review/{item['id']}/decide", json={"decision": "approve"})
+    assert res.status_code == 400 and "unchecked model reading" in res.json()["detail"]
+    # Admin cannot confirm (D51)
+    assert admin.post(f"/api/review/{item['id']}/decide",
+                      json={"decision": "confirm_facts", "confirm": ["workers"]}).status_code == 403
+
+    # 1. Confirm the hiring evidence only
+    out = rev.post(f"/api/review/{item['id']}/decide",
+                   json={"decision": "confirm_facts", "confirm": ["hiring_evidence"], "note": "Email says signed off"}).json()
+    item = review.get(out["new_item_id"])
+    assert item["payload"]["verify_facts"] == ["workers"]
+    assert item["payload"]["sources"]["hiring_evidence"] == {"source": "reviewer_confirmed", "by": REV, "was": "AI"}
+
+    # 2. Correct the worker count and add the nurses code missed; unchanged fields keep their source
+    out = rev.post(f"/api/review/{item['id']}/decide", json={"decision": "edit", "facts": {
+        "workers": "42", "roles": "Electrician, Registered Nurse", "destination_country": "QA"}}).json()
+    item = review.get(out["new_item_id"])
+    s = item["payload"]["sources"]
+    assert (s["workers"]["source"], s["roles"]["source"], s["destination_country"]["source"]) == ("reviewer", "reviewer", "code")
+    assert item["payload"]["facts"]["roles"] == ["Electrician", "Registered Nurse"]
+    assert item["payload"]["verify_facts"] == [] and "approve" in item["decisions"]
+    assert admin.get("/api/admin/demo/ai").json()["current"] == "ai_verify"
+
+    # 3. Now Approve is possible, and the branch is finished
+    assert rev.post(f"/api/review/{item['id']}/decide", json={"decision": "approve"}).json()["state"] == "documents_requested"
+    st = admin.get("/api/admin/demo/ai").json()
+    assert st["finished"] and st["waiting_for"] is None
+    decided = [db.loads(e["detail"], {}) for e in audit.entries() if e["case_id"] == demo_path.AI_CASE and e["action"] == "review_decided"]
+    assert [d["decision"] for d in reversed(decided)] == ["confirm_facts", "edit", "approve"]
+    assert audit.verify_chain()["valid"] is True
+
+
+def test_an_unchanged_edit_is_not_a_correction(seeded):
+    """Sending a fact back unchanged must not quietly mark an AI fact as reviewer-checked (D54)."""
+    demo_path.ai_advance(ADMIN)
+    item = review.pending(demo_path.AI_CASE)[0]
+    with pytest.raises(review.ReviewError, match="at least one changed fact"):
+        review.decide(item["id"], "edit", REV, facts={"workers": 40, "hiring_evidence": "approved_headcount"})
+    with pytest.raises(review.ReviewError, match="not waiting to be verified"):
+        review.decide(item["id"], "confirm_facts", REV, confirm=["destination_country"])
+
+
+def test_the_ai_branch_runs_alongside_the_main_demo_without_a_reset(seeded):
+    demo_path.start(ADMIN)
+    before = cases.get("CASE-LI-001")["state"]
+    demo_path.ai_advance(ADMIN)
+    assert cases.get("CASE-LI-001")["state"] == before                       # main path untouched
+    assert demo_path.ai_status()["current"] == "ai_verify"
+    assert "demo_reset" not in [e["action"] for e in audit.entries()][:5]
