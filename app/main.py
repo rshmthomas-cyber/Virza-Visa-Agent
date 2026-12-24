@@ -217,9 +217,10 @@ def api_simulator_reply(lead_id: str, body: SimulatorBody,
 
 # ---------------------------------------------------------------- F6 qualification + F7 reviewer dashboard
 class DecisionBody(BaseModel):
-    decision: str                       # approve | reject | edit | resume | confirm_opt_out | resolve
+    decision: str                       # approve | reject | edit | confirm_facts | resume | confirm_opt_out | resolve
     note: str = ""
     facts: dict[str, Any] | None = None
+    confirm: list[str] | None = None    # confirm_facts: which AI-extracted facts the reviewer checked
 
 
 def _with_case(item: dict[str, Any]) -> dict[str, Any]:
@@ -238,7 +239,8 @@ def api_review(user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any
 def api_review_decide(item_id: str, body: DecisionBody,
                       user: dict = Depends(auth.require_role(*STAFF))) -> dict[str, Any]:
     try:
-        return review.decide(item_id, body.decision, actor=user["id"], note=body.note, facts=body.facts)
+        return review.decide(item_id, body.decision, actor=user["id"], note=body.note, facts=body.facts,
+                             confirm=body.confirm)
     except review.ReviewError as e:
         raise HTTPException(status_code=409 if "already decided" in str(e) else 400, detail=str(e)) from None
 

@@ -117,7 +117,7 @@ Qualification starts by itself once an employer's replies give the core facts (d
 
 - **Keen employer** (simulator, scripted replies): scores 100 (qualified) and still waits on the **Review** page. **Approve** sends the next-steps email with the documents list.
 - **Ineligible employer**: declined at once, and the email gives the reasons written by the rules.
-- **Sample Transport (MOCK-LI-021)**: lists Electrician and Taxi Driver. Taxi Driver is not an approved role, so the case goes to a reviewer (D12). An employer whose only role is unapproved is declined.
+- **Sample Transport (MOCK-LI-021)**: lists Electrician and Taxi Driver. Taxi Driver is not an approved role, so the case goes to a reviewer (D12). An employer whose only role is unapproved is declined. A hard decline only fires on a fact read by code or confirmed by a reviewer. If the deciding fact was only **AI-extracted**, the case waits for the reviewer to confirm or correct that fact (it cannot be approved past the rule), and then the rule decides (D39).
 - On the **Review** page a reviewer can **approve**, **reject**, or **edit facts**. An edit is re-scored in code and never approves: a decline is declined, and anything else comes back as a new item to approve. Facts filled in by the model are marked **AI-extracted · verify**. Cases held in M3 can be resumed or confirmed as opt-outs.
 - Paused approvals are stored by LangGraph in SQLite, so restarting the server does not lose them.
 

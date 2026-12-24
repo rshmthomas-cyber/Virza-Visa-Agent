@@ -252,6 +252,103 @@ def test_ai_extracted_facts_are_labelled_for_the_reviewer(client):
     assert 'AI: "AI-extracted"' in js and '<span class="pill sim">verify</span>' in js
 
 
+# ---------------------------------------------------------------- D39: verify an AI-extracted deciding fact
+class _Extractor:
+    """Stands in for the model's fact extraction: it 'reads' the given facts at confidence 0.9."""
+    name, offline, model = "stub", False, "stub-1"
+
+    def __init__(self, **values):
+        self.values = values
+
+    def generate_json(self, system, prompt):
+        return {k: {"value": v, "confidence": 0.9} for k, v in self.values.items()}
+
+
+AI_FACTS = {"registration_number": "EMP-AE-19-4821",                    # invalid format, read only by the model
+            "roles": ["Electrician"], "workers": 10, "hiring_evidence": "offer_letter", "start_date": "2099-06-01"}
+
+
+def _ai_case():
+    """LEAD-LI-001 says only "UAE visas" in its own words; everything else comes from the model."""
+    from app import facts
+    contact("LEAD-LI-001")
+    simulator.reply("LEAD-LI-001", action="custom", text="We need help with UAE visas.")
+    found, sources = facts.from_case("CASE-LI-001", _Extractor(**AI_FACTS))
+    assert sources["registration_number"]["source"] == "AI" and sources["destination_country"]["source"] == "code"
+    return workflow.start("CASE-LI-001", found, sources)
+
+
+def test_GATE_an_ai_extracted_invalid_registration_goes_to_the_reviewer_not_a_decline(imported):
+    out = _ai_case()
+    assert (out["outcome"], out["decided_by"], out["paused_for_review"]) == ("human_review", "verify_fact", True)
+    assert cases.get("CASE-LI-001")["state"] == "human_review" and _mails("LEAD-LI-001", "decline") == []
+    item = _item("CASE-LI-001")
+    assert item["payload"]["verify_facts"] == ["registration_number"]
+    assert "approve" not in item["decisions"] and "confirm_facts" in item["decisions"]
+    with pytest.raises(review.ReviewError, match="cannot approve past a hard rule"):
+        review.decide(item["id"], "approve", "MOCK-REV-001")             # the reviewer cannot override the rule
+    assert workflow.paused("CASE-LI-001")
+
+
+def test_once_the_reviewer_confirms_the_fact_the_rule_declines(imported):
+    _ai_case()
+    out = review.decide(_item("CASE-LI-001")["id"], "confirm_facts", "MOCK-REV-001", note="Checked the email")
+    assert (out["state"], out["outcome"], out["decided_by"]) == ("declined", "declined", "hard_decline")
+    assert "EMP-AE-19-4821" in _mails("LEAD-LI-001", "decline")[0]["body"]
+    row = db.q("SELECT facts FROM qualifications WHERE case_id='CASE-LI-001' ORDER BY id DESC")[0]
+    assert db.loads(row["facts"], {})["sources"]["registration_number"] == {
+        "source": "reviewer_confirmed", "by": "MOCK-REV-001", "was": "AI"}
+    assert review.pending("CASE-LI-001") == []
+
+
+def test_once_the_reviewer_corrects_the_fact_it_is_scored_normally(imported):
+    _ai_case()
+    out = review.decide(_item("CASE-LI-001")["id"], "edit", "MOCK-REV-001",
+                        facts={"registration_number": "EMP-AE-2021-440178"})
+    assert (out["state"], out["outcome"], out["decided_by"], out["score"]) == ("human_review", "qualified", "score", 100)
+    assert out["paused_for_review"] and _mails("LEAD-LI-001", "next_steps") == []   # still needs an approve click
+    item = _item("CASE-LI-001")
+    assert item["payload"]["verify_facts"] == [] and "approve" in item["decisions"]
+    assert review.decide(item["id"], "approve", "MOCK-REV-001")["state"] == "documents_requested"
+
+
+def _ai_low_score_case():
+    """Only the destination (read by code) and a worker count of 0 (from the model): score 20."""
+    contact("LEAD-LI-001")
+    simulator.reply("LEAD-LI-001", action="custom", text="We need help with UAE visas.")
+    found = {"destination_country": "AE", "registration_number": None, "roles": None, "workers": 0,
+             "hiring_evidence": None, "start_date": None, "prior_visa_refusal": None}
+    sources = {"destination_country": {"source": "code"}, "workers": {"source": "AI", "confidence": 0.9}}
+    return workflow.start("CASE-LI-001", found, sources)
+
+
+def test_a_score_decline_on_an_ai_extracted_fact_waits_for_the_reviewer(imported):
+    out = _ai_low_score_case()
+    assert (out["outcome"], out["decided_by"], out["score"]) == ("human_review", "verify_fact", 20)
+    assert _mails("LEAD-LI-001", "decline") == []
+    item = _item("CASE-LI-001")
+    assert item["payload"]["verify_facts"] == ["workers"] and "approve" not in item["decisions"]
+    done = review.decide(item["id"], "confirm_facts", "MOCK-REV-001")
+    assert (done["state"], done["decided_by"]) == ("declined", "score") and len(_mails("LEAD-LI-001", "decline")) == 1
+
+
+def test_a_corrected_low_score_fact_is_scored_again(imported):
+    _ai_low_score_case()
+    out = review.decide(_item("CASE-LI-001")["id"], "edit", "MOCK-REV-001", facts={"workers": "10"})
+    assert (out["decided_by"], out["score"]) == ("score", 35) and out["state"] == "declined"   # still under 40, now verified
+
+
+def test_confirm_facts_api(client):
+    login(client, "reviewer")
+    client.post("/api/leads/import")
+    _ai_case()
+    item = client.get("/api/review").json()["pending"][0]
+    assert client.post(f"/api/review/{item['id']}/decide", json={"decision": "approve"}).status_code == 400
+    ok = client.post(f"/api/review/{item['id']}/decide",
+                     json={"decision": "confirm_facts", "confirm": ["registration_number"]})
+    assert ok.status_code == 200 and ok.json()["state"] == "declined"
+
+
 # ---------------------------------------------------------------- Restart
 def test_GATE_a_paused_approval_survives_a_restart(imported):
     """Brief test: restart mid-case resumes with state intact and no duplicate email."""

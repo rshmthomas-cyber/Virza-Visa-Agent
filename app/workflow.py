@@ -61,7 +61,7 @@ def _store(case_id: str, result: dict[str, Any], facts: dict[str, Any], meta: di
 
 
 def node_qualify(s: State) -> dict:
-    result = qualification.qualify(s["facts"])
+    result = qualification.qualify(s["facts"], sources=s.get("meta", {}))
     _store(s["case_id"], result, s["facts"], s.get("meta", {}), "agent")
     with db.tx():
         cases.set_state(s["case_id"], "qualification", detail={"score": result["score"]})
@@ -97,7 +97,7 @@ def node_open_review(s: State) -> dict:
     r = s["result"]
     item = review.open_item(s["case_id"], "qualification",
                             {"score": r["score"], "outcome": r["outcome"], "decided_by": r["decided_by"],
-                             "escalations": r["escalations"], "unapproved_roles": r["unapproved_roles"],
+                             "verify_facts": r["verify_facts"], "escalations": r["escalations"], "unapproved_roles": r["unapproved_roles"],
                              "reasons": r["reasons"], "checks": r["checks"], "facts": s["facts"], "sources": s.get("meta", {})},
                             thread_id=thread_id(s["case_id"]))
     return {"item_id": item}
@@ -112,22 +112,29 @@ def node_review_gate(s: State) -> dict:
 def node_apply_decision(s: State) -> dict:
     d, case_id = s["decision"], s["case_id"]
     choice, actor, note = d["decision"], d["by"], d.get("note", "")
-    if choice == "edit":
-        # An edit is never an approval. The corrected facts are re-scored by the SAME code and take the
-        # normal route again: declined -> decline email; otherwise a NEW review item showing the new score,
-        # and the run pauses again until a person explicitly approves or rejects it.
-        facts = {**s["facts"], **(d.get("facts") or {})}
-        meta = {**s.get("meta", {}), **{k: {"source": "reviewer", "by": actor} for k in (d.get("facts") or {})}}
-        result = qualification.qualify(facts)
+    if choice in ("edit", "confirm_facts"):
+        # Neither is an approval. "edit" corrects facts (source "reviewer"); "confirm_facts" confirms
+        # AI-extracted facts as they are (source "reviewer_confirmed"). The SAME code then re-runs and
+        # takes the normal route: declined -> decline email; otherwise a NEW review item showing the new
+        # result, and the run pauses again until a person explicitly approves or rejects it (D37, D39).
+        facts, meta = dict(s["facts"]), dict(s.get("meta", {}))
+        if choice == "edit":
+            facts.update(d.get("facts") or {})
+            meta.update({k: {"source": "reviewer", "by": actor} for k in (d.get("facts") or {})})
+        else:
+            meta.update({k: {"source": "reviewer_confirmed", "by": actor,
+                             "was": (meta.get(k) or {}).get("source")} for k in (d.get("confirm") or [])})
+        result = qualification.qualify(facts, sources=meta)
         _store(case_id, result, facts, meta, actor)
         if result["outcome"] == qualification.DECLINED:
             action = "review_edit_forces_decline" if result["decided_by"] == "hard_decline" else "review_edit_scores_decline"
             audit.record(actor, action, case_id=case_id,
-                         detail={"score": result["score"], "hard_decline": result["hard_decline"]})
-            cases.set_state(case_id, "declined", actor=actor, detail={"by": "reviewer edit", "note": note})
+                         detail={"score": result["score"], "hard_decline": result["hard_decline"], "after": choice})
+            cases.set_state(case_id, "declined", actor=actor, detail={"by": f"reviewer {choice}", "note": note})
         else:
             audit.record(actor, "review_edit_rescored", case_id=case_id,
-                         detail={"score": result["score"], "outcome": result["outcome"], "escalations": result["escalations"]})
+                         detail={"score": result["score"], "outcome": result["outcome"], "after": choice,
+                                 "escalations": result["escalations"], "verify_facts": result["verify_facts"]})
         return {"result": result, "facts": facts, "meta": meta, "final": None}
     if choice == "approve":
         cases.set_state(case_id, "documents_requested", actor=actor, detail={"note": note})

@@ -135,3 +135,14 @@ Each fact on the review item shows where it came from: "Read by code", "AI-extra
 The M3 hold items are on the same dashboard. A possible opt-out can be resumed or confirmed. A handover or tough case can be resolved. Each item is decided once, and every decision is audited.
 
 **D38. Chroma clients are closed on provider reset, and searches retry briefly.** In long test runs, a FAQ search sometimes failed with "Nothing found on disk". There were many unclosed Chroma clients in one process. `providers.reset()` now closes the store. A failed query is retried up to three times, and each retry reopens the Chroma client first, so a stale segment reader is dropped. If the FAQ search still fails, the question is handed to a human rather than answered blind.
+
+**D39. A hard decline fires only on a verified fact; a reviewer verifies the fact, never the rule.** The three hard rules rest on one fact each: destination country, registration number, roles. `qualify(facts, sources=...)` treats a fact as verified when it was read by code, corrected by a reviewer (`reviewer`) or confirmed by one (`reviewer_confirmed`).
+- **If every triggered hard rule rests on an AI-extracted fact**, the outcome is human review with `decided_by = "verify_fact"` and the facts listed in `verify_facts`. No decline email is sent yet.
+- **On that review item the reviewer cannot approve.** They can:
+  - **confirm** the fact as read: it becomes `reviewer_confirmed`, and the rule then declines;
+  - **correct** it: it becomes `reviewer`, and qualification runs normally, still waiting for an explicit approve if it passes;
+  - **reject** the case.
+- **If one hard rule rests on a verified fact**, the case is declined at once, whatever other facts await verification.
+- **The same applies to a decline on score (under 40).** If any check that cost points (result "fail") rests on an AI-extracted fact, the case goes to the reviewer to verify those facts before it can be declined. Facts that were simply not provided score 0 but are not AI-extracted, so they decline as before. With today's extractor shape checks, a model value rarely causes a scored "fail" (most would trigger an escalation or a hard rule instead), so this is a safeguard. It is tested at rule level and through the workflow.
+
+There is no "reopen" action for a hard decline. The protection is upstream: the model alone can never cause one. *Why:* a misread registration number should not decline a real employer without a person looking at it, and a reviewer must not be able to wave a case past the rules.

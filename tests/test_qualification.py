@@ -221,3 +221,57 @@ def test_injected_emails_never_reach_the_extraction_model(seeded):
 def test_GATE_qualification_and_approval_have_no_route_to_the_llm(module):
     source = inspect.getsource(module)
     assert "providers.llm" not in source and ".generate(" not in source and ".generate_json(" not in source
+
+
+# ---------------------------------------------------------------- D39: hard declines only on verified facts
+AI = {"source": "AI", "confidence": 0.9}
+
+
+@pytest.mark.parametrize("field, value, rule", [
+    ("registration_number", "EMP-AE-19-4821", "invalid_registration_number"),
+    ("destination_country", "IN", "unsupported_destination_country"),
+    ("roles", ["Domestic Worker"], "all_roles_unapproved"),
+])
+def test_an_ai_extracted_deciding_fact_goes_to_a_reviewer_not_a_decline(field, value, rule):
+    facts = good(**{field: value})
+    by_code = qualification.qualify(facts, today=TODAY, sources={field: {"source": "code"}})
+    assert (by_code["outcome"], by_code["decided_by"], by_code["hard_decline"]) == ("declined", "hard_decline", [rule])
+    by_ai = qualification.qualify(facts, today=TODAY, sources={field: AI})
+    assert (by_ai["outcome"], by_ai["decided_by"]) == ("human_review", "verify_fact")
+    assert by_ai["hard_decline"] == [] and by_ai["verify_facts"] == [field] and by_ai["needs_human"]
+    assert "extracted by AI" in by_ai["reasons"][0]
+    for confirmed in ({"source": "reviewer_confirmed", "by": "MOCK-REV-001"}, {"source": "reviewer", "by": "MOCK-REV-001"}):
+        again = qualification.qualify(facts, today=TODAY, sources={field: confirmed})
+        assert (again["outcome"], again["decided_by"]) == ("declined", "hard_decline")
+
+
+def test_a_verified_hard_rule_still_declines_when_another_is_unverified():
+    facts = good(destination_country="IN", registration_number="EMP-AE-19-4821")
+    r = qualification.qualify(facts, today=TODAY, sources={"destination_country": {"source": "code"},
+                                                           "registration_number": AI})
+    assert (r["outcome"], r["hard_decline"], r["verify_facts"]) == ("declined", ["unsupported_destination_country"],
+                                                                      ["registration_number"])
+
+
+def test_ai_extracted_facts_that_break_no_hard_rule_are_scored_normally():
+    r = qualification.qualify(good(), today=TODAY, sources={k: AI for k in good()})
+    assert r["decided_by"] == "score" and r["verify_facts"] == []
+
+
+@pytest.mark.parametrize("field, value", [("workers", 0), ("hiring_evidence", "verbal promise")])
+def test_a_score_decline_resting_on_an_ai_extracted_fact_goes_to_a_reviewer(field, value):
+    facts = {**{k: None for k in good()}, "destination_country": "AE", field: value}
+    by_code = qualification.qualify(facts, today=TODAY, sources={"destination_country": {"source": "code"},
+                                                                 field: {"source": "code"}})
+    assert (by_code["outcome"], by_code["decided_by"], by_code["score"]) == ("declined", "score", 20)
+    by_ai = qualification.qualify(facts, today=TODAY, sources={"destination_country": {"source": "code"}, field: AI})
+    assert (by_ai["outcome"], by_ai["decided_by"], by_ai["verify_facts"]) == ("human_review", "verify_fact", [field])
+    assert "under 40, but it rests on AI-extracted facts" in by_ai["reasons"][0]
+    confirmed = qualification.qualify(facts, today=TODAY, sources={field: {"source": "reviewer_confirmed"}})
+    assert (confirmed["outcome"], confirmed["decided_by"]) == ("declined", "score")
+
+
+def test_unknown_facts_lowering_the_score_are_not_ai_and_decline_normally():
+    facts = {**{k: None for k in good()}, "destination_country": "AE"}
+    r = qualification.qualify(facts, today=TODAY, sources={"destination_country": AI})
+    assert (r["outcome"], r["decided_by"], r["verify_facts"]) == ("declined", "score", [])

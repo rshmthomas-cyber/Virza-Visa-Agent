@@ -7,9 +7,12 @@ Score (BVS suggested split, total 100; weights read from rules.json):
   eligibility_registration 15 · timeline 10. A fact that is not known earns 0 points and its
   reason says "not provided".
 
-Decision order (BUILD_BRIEF section 6, docs/DECISIONS.md D12 and D35):
+Decision order (BUILD_BRIEF section 6, docs/DECISIONS.md D12, D35 and D39):
   1. HARD DECLINE whatever the score: unsupported destination country; invalid registration
-     number; ALL requested roles unapproved (D12).
+     number; ALL requested roles unapproved (D12). A hard decline fires only on a VERIFIED fact:
+     read by code, or confirmed / corrected by a reviewer. When the deciding fact was only
+     AI-extracted, the outcome is human review with decided_by "verify_fact": a reviewer must
+     confirm or correct that fact, then qualification runs again and the rule decides (D39).
   2. ESCALATE to the human reviewer whatever the score: prior visa refusal; more than 50
      workers; planned start date under 30 days away; SOME requested roles unapproved (D12,
      tough case, the unapproved roles are listed).
@@ -21,6 +24,7 @@ Every outcome keeps the score, each check's points and result, and plain-English
   destination_country "AE" · registration_number "EMP-AE-2019-004821" · roles ["Electrician", ...]
   workers 12 · hiring_evidence "offer_letter" | "approved_headcount" · start_date "2027-02-20"
   prior_visa_refusal True/False
+`sources` (optional, from app/facts.py): field -> {"source": "code" | "AI" | "reviewer" | "reviewer_confirmed"}.
 """
 from __future__ import annotations
 
@@ -31,6 +35,25 @@ from typing import Any
 from . import reference_data
 
 DECLINED, HUMAN_REVIEW, QUALIFIED = "declined", "human_review", "qualified"
+VERIFY_FACT = "verify_fact"
+# Which fact each hard-decline rule rests on, and which sources count as verified (D39).
+HARD_RULE_FACT = {"unsupported_destination_country": "destination_country",
+                  "invalid_registration_number": "registration_number",
+                  "all_roles_unapproved": "roles"}
+VERIFIED_SOURCES = {"code", "reviewer", "reviewer_confirmed"}
+# Which fact each scored check rests on (for score-based declines, D39).
+CHECK_FACT = {"hiring_need": "hiring_evidence", "number_of_workers": "workers", "destination_country": "destination_country",
+              "eligibility_occupation": "roles", "eligibility_registration": "registration_number", "timeline": "start_date"}
+FACT_LABEL = {"destination_country": "destination country", "registration_number": "registration number",
+              "roles": "roles", "hiring_evidence": "hiring evidence", "workers": "number of workers",
+              "start_date": "planned start date"}
+
+
+def is_verified(field: str, sources: dict[str, Any] | None) -> bool:
+    """A fact is verified unless its recorded source says otherwise (e.g. "AI").
+    Facts passed without sources come from code callers (tests, seed) and count as verified."""
+    src = ((sources or {}).get(field) or {}).get("source")
+    return src is None or src in VERIFIED_SOURCES
 EVIDENCE = {"offer_letter": "an offer letter", "approved_headcount": "an approved headcount"}
 OTHER_COUNTRY_NAMES = {"IN": "India", "KW": "Kuwait", "BH": "Bahrain", "EG": "Egypt", "PK": "Pakistan"}
 
@@ -115,7 +138,8 @@ def score_checks(facts: dict[str, Any], rules: dict[str, Any], today: date) -> l
     return checks
 
 
-def qualify(facts: dict[str, Any], today: date | None = None, rules: dict[str, Any] | None = None) -> dict[str, Any]:
+def qualify(facts: dict[str, Any], today: date | None = None, rules: dict[str, Any] | None = None,
+            sources: dict[str, Any] | None = None) -> dict[str, Any]:
     rules = rules or reference_data.load_rules()
     today = today or date.today()
     checks = score_checks(facts, rules, today)
@@ -156,15 +180,36 @@ def qualify(facts: dict[str, Any], today: date | None = None, rules: dict[str, A
         "some_roles_unapproved": f"Some requested roles are not on the approved list ({', '.join(unapproved)}): "
                                  "a human reviewer decides (tough case).",
     }
+    # D39: a hard rule may only fire on a verified fact. If every triggered rule rests on an
+    # AI-extracted fact, a reviewer must confirm or correct that FACT first; the rule then decides.
+    verify = [h for h in hard if not is_verified(HARD_RULE_FACT[h], sources)]
+    hard = [h for h in hard if h not in verify]
+    verify_facts = [HARD_RULE_FACT[h] for h in verify]
     if hard:
         outcome, decided_by, lead = DECLINED, "hard_decline", [explain[h] for h in hard]
+    elif verify:
+        outcome, decided_by = HUMAN_REVIEW, VERIFY_FACT
+        lead = [f"{explain[h]} The {FACT_LABEL[HARD_RULE_FACT[h]]} was extracted by AI: a reviewer must confirm or "
+                "correct it before the rule can decide." for h in verify]
     elif escalate:
         outcome, decided_by, lead = HUMAN_REVIEW, "escalation", [explain[e] for e in escalate]
     else:
         outcome, decided_by = band(score, rules), "score"
-        lead = [{QUALIFIED: f"Score {score}/100 is 70 or more: qualifies, subject to human review.",
+        # D39 also for a score decline: a check that FAILED (cost points) on an AI-extracted fact must be
+        # verified by a reviewer before the case is declined. Unknown facts earn 0 but are not AI.
+        if outcome == DECLINED:
+            verify_facts = [CHECK_FACT[c["check"]] for c in checks
+                            if c["result"] == "fail" and not is_verified(CHECK_FACT[c["check"]], sources)]
+        if outcome == DECLINED and verify_facts:
+            outcome, decided_by = HUMAN_REVIEW, VERIFY_FACT
+            lead = [f"Score {score}/100 is under 40, but it rests on AI-extracted facts ("
+                    f"{', '.join(FACT_LABEL[f] for f in verify_facts)}): a reviewer must confirm or correct them "
+                    "before the case can be declined."]
+        else:
+            lead = [{QUALIFIED: f"Score {score}/100 is 70 or more: qualifies, subject to human review.",
                  HUMAN_REVIEW: f"Score {score}/100 is between 40 and 69: a human reviewer decides.",
                  DECLINED: f"Score {score}/100 is under 40: declined."}[outcome]]
+
     return {"score": score, "outcome": outcome, "decided_by": decided_by, "hard_decline": hard,
-            "escalations": escalate, "unapproved_roles": unapproved, "checks": checks,
+            "verify_facts": verify_facts, "escalations": escalate, "unapproved_roles": unapproved, "checks": checks,
             "reasons": lead + [c["reason"] for c in checks], "needs_human": outcome != DECLINED}

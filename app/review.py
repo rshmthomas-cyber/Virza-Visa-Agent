@@ -16,7 +16,7 @@ from typing import Any
 from . import audit, cases, db, optouts
 
 DECISIONS = {
-    "qualification": {"approve": "approved", "reject": "rejected", "edit": "edited"},
+    "qualification": {"approve": "approved", "reject": "rejected", "edit": "edited", "confirm_facts": "edited"},  # status; the decision column says which
     "possible_opt_out": {"resume": "approved", "confirm_opt_out": "rejected"},
     "handover": {"resolve": "approved"},
     "tough_case": {"resolve": "approved"},
@@ -41,8 +41,17 @@ def open_item(case_id: str, kind: str, payload: dict[str, Any], actor: str = "ag
 
 def _row(r: dict[str, Any]) -> dict[str, Any]:
     r["payload"] = db.loads(r["payload"], {})
-    r["decisions"] = list(DECISIONS.get(r["kind"], {}))
+    r["decisions"] = available_decisions(r["kind"], r["payload"])
     return r
+
+
+def available_decisions(kind: str, payload: dict[str, Any]) -> list[str]:
+    """What a reviewer may do with this item. A qualification waiting for an AI-extracted fact to be
+    verified (D39) cannot be approved; once nothing needs verifying, there is nothing to confirm."""
+    out = list(DECISIONS.get(kind, {}))
+    if kind == "qualification":
+        out.remove("approve" if payload.get("verify_facts") else "confirm_facts")
+    return out
 
 
 def get(item_id: str) -> dict[str, Any] | None:
@@ -80,7 +89,8 @@ def _clean_facts(facts: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
-def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[str, Any] | None = None) -> dict[str, Any]:
+def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[str, Any] | None = None,
+           confirm: list[str] | None = None) -> dict[str, Any]:
     item = get(item_id)
     if item is None:
         raise ReviewError("no such review item")
@@ -92,6 +102,19 @@ def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[
     edited = _clean_facts(facts) if decision == "edit" else {}
     if decision == "edit" and not edited:
         raise ReviewError("an edit needs at least one corrected fact")
+    to_verify = list(item["payload"].get("verify_facts") or [])
+    if to_verify and decision == "approve":
+        # D39: the reviewer confirms or corrects the FACT; the rule decides. Approving would override it.
+        raise ReviewError(f"verify the AI-extracted {', '.join(to_verify)} first (confirm or correct it); "
+                          "a reviewer cannot approve past a hard rule")
+    confirmed: list[str] = []
+    if decision == "confirm_facts":
+        confirmed = list(confirm or to_verify)
+        bad = [k for k in confirmed if k not in EDITABLE_FACTS]
+        if bad:
+            raise ReviewError(f"'{bad[0]}' cannot be confirmed")
+        if not confirmed:
+            raise ReviewError("nothing to confirm")
 
     # Close the item first (as in INERA approvals.close): a second click finds it decided.
     with db.tx() as c:
@@ -101,13 +124,14 @@ def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[
             raise ReviewError(f"{item_id} was already decided")
         audit.record(actor, "review_decided", case_id=item["case_id"],
                      detail={"item": item_id, "kind": item["kind"], "decision": decision, "note": note[:300],
-                             "edited_facts": sorted(edited)})
+                             "edited_facts": sorted(edited), "confirmed_facts": sorted(confirmed)})
 
     case_id = item["case_id"]
     outcome: dict[str, Any] = {"item_id": item_id, "decision": decision}
     if item["kind"] == "qualification":
         from . import workflow                      # imported here: workflow itself uses open_item()
-        run = workflow.resume(case_id, {"decision": decision, "by": actor, "note": note, "facts": edited})
+        run = workflow.resume(case_id, {"decision": decision, "by": actor, "note": note, "facts": edited,
+                                        "confirm": confirmed})
         new_item = run.pop("item_id", None)
         outcome.update(run)
         if run["paused_for_review"]:                # an edit was re-scored: a fresh item waits for approval

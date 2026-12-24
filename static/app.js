@@ -246,7 +246,8 @@ async function renderSimulator() {
 // paused LangGraph approvals (app/workflow.py); deciding one resumes the saved workflow, even after a restart.
 const KIND_TITLE = { qualification: "Qualification", possible_opt_out: "Possible opt-out (on hold)",
   handover: "Handover: question the agent could not answer", tough_case: "Tough case" };
-const DECISION_LABEL = { approve: "Approve", reject: "Reject", edit: "Edit facts and approve", resume: "Resume (not an opt-out)",
+const DECISION_LABEL = { approve: "Approve", reject: "Reject", edit: "Edit facts and re-score",
+  confirm_facts: "Confirm AI-extracted fact is correct (rule then decides)", resume: "Resume (not an opt-out)",
   confirm_opt_out: "Confirm opt-out", resolve: "Mark handled" };
 const FACT_FIELDS = [["destination_country", "Destination (code)"], ["registration_number", "Registration number"],
   ["roles", "Roles (comma separated)"], ["workers", "Workers"], ["hiring_evidence", "Hiring evidence"],
@@ -274,7 +275,9 @@ function qualificationHtml(p) {
     const v = (p.facts || {})[k];
     return `<tr><td>${esc(label)}</td><td>${esc(Array.isArray(v) ? v.join(", ") : v ?? "")}</td><td>${sourceTag((p.sources || {})[k])}</td></tr>`;
   }).join("");
-  return `<p><strong>Score ${p.score}/100</strong> · <span class="pill ${outcomePill}">${esc(p.outcome)}</span>
+  const verify = (p.verify_facts || []).length ? `<p class="pill sim">Verify before the rule decides: ${esc(p.verify_facts.join(", "))}
+      (AI-extracted). Check it against the employer's emails, then confirm it or correct it below. You cannot approve past a hard rule.</p>` : "";
+  return `${verify}<p><strong>Score ${p.score}/100</strong> · <span class="pill ${outcomePill}">${esc(p.outcome)}</span>
       · decided by <strong>${esc(p.decided_by)}</strong> (code: app/qualification.py)</p>
     <ul class="reasons">${(p.reasons || []).slice(0, 1 + (p.escalations || []).length).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     <table class="steps"><thead><tr><th>Check</th><th>Points</th><th>Result</th><th>Reason</th></tr></thead><tbody>${checks}</tbody></table>
