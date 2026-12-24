@@ -262,7 +262,12 @@ Milestone commits are tagged (`m1` … `m7`); `v1.0` marks the frozen version. T
 | M6 | Whole-form sign-off, F10 officer call (booking gate, 3 GST slots, no double booking, officer least privilege, SIMULATION outcomes), F11 case tracker from the audit log with CSV export and hash-chain check, restart at every pause point, guided demo | `d8a6ea5` (tag `m6`) | 501 |
 | UI fix | Guided demo fix (one step at a time, never stuck, end-to-end test), reviewer-only decisions (admin read-only), specimen passport and SAMPLE letterhead, UI clarity pass (one colour meaning, stepper, plain sentences, journey navigation) | `a777829` | 519 |
 | AI demo | Vague second lead; offline scripted AI extraction; Approve only after every AI-extracted fact is confirmed or corrected (D54); optional guided-demo branch | `45e563c` | 525 |
-| M7 | Brief test cases all named, requirements matrix, evaluation with real numbers (offline and Gemini), architecture (Mermaid), privacy and production note, clean-clone check, README final pass | M7 commit (tags `m7`, `v1.0`) | 527 |
+| M7 | Brief test cases all named, requirements matrix, evaluation with real numbers (offline and Gemini), architecture (Mermaid), privacy and production note, clean-clone check, README final pass | `6241a3a` (tag `m7`; `v1.0` on the README commit after it) | 527 |
+
+**Clean-clone check (M7, 2026-12-24).** A fresh `git clone` of `6241a3a`, with no `.venv`, no `.env` and no `var/`:
+- `run.ps1 -SetupOnly` created the venv, installed the requirements, generated `.env` with a new key and seeded the sandbox (ONNX embedding), in 3.5 minutes;
+- the app started and served `/login` and `/app`;
+- `run.ps1 -Test` passed **527 of 527** tests.
 
 
 ## Licence
