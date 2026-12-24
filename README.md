@@ -10,6 +10,35 @@ reviewer approving before any visa work starts.
 > and labelled as such. There are no accounts on LinkedIn or any live platform. Emails go to a
 > local mail catcher and never leave the machine. The visa officer is a SIMULATION.
 
+**Who decides what.** The AI drafts emails and extracts facts. It decides nothing:
+- qualification is scored in code from `rules.json`;
+- a person (the reviewer role) approves before any visa work starts, and signs off the visa form before the officer call;
+- opt-outs, the injection screen and the output guard are code.
+
+Every step is in a hash-chained audit log.
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | Every requirement in the brief, where it is built, and the tests that prove it |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Components, the case state machine and one inbound email, as Mermaid diagrams |
+| [docs/EVALUATION.md](docs/EVALUATION.md) | Measured results, offline and with Gemini: FAQ answers, fact and document extraction, opt-out detection |
+| [docs/DECISIONS.md](docs/DECISIONS.md) | Design decisions D1–D54 and why |
+| [docs/PRIVACY_AND_PRODUCTION.md](docs/PRIVACY_AND_PRODUCTION.md) | What is protected, honest limitations, steps to production |
+
+**Results in one table** (from EVALUATION.md; Gemini `gemini-3.5-flash-lite`, 2026-12-24):
+
+| | Offline (FakeLLM) | With Gemini |
+|---|---|---|
+| FAQ: new wordings answered correctly (the rest handed over to a person) | 12/30 | 26/30 |
+| FAQ: in-scope questions answered wrongly | 0/45 | 0/45 |
+| FAQ: out-of-scope questions handed over | 15/15 | 14/15 |
+| Facts from emails and fields from documents: values **invented** | 0 | 0 |
+| Document values that were wrong and were sent to a reviewer | none wrong | 19/19 |
+| Opt-outs stopped or held (49 in an 80-reply set) | 49/49 | 49/49 |
+| Normal replies wrongly stopped or held (31) | 1/31 (held) | 3/31 (stopped; see §4) |
+
 ## Run it (one command)
 
 Windows (PowerShell):
@@ -51,7 +80,11 @@ Options: `run.ps1 -Test` / `run.sh --test` runs the tests; `-SetupOnly` / `--set
 .venv\Scripts\python.exe -m pytest
 ```
 
-All tests run offline (FakeLLM, deterministic hash embedding, a temporary database per test).
+All tests run offline (FakeLLM, deterministic hash embedding, a temporary database per test). The gate
+tests are named `test_GATE_*` (`pytest -k GATE`). The full suite takes about nine minutes on this laptop.
+
+**Evaluation:** `python -m scripts.evaluate --llm fake` (offline) or `--llm gemini` (needs `GEMINI_API_KEY`), and
+`python -m scripts.eval_optouts`. Both print the tables used in `docs/EVALUATION.md` and run in a throwaway sandbox.
 
 **Screenshots of every page** (headless browser, dev only): `python -m pip install -r requirements-dev.txt`, then
 `python -m scripts.ui_screenshots`. It starts a throwaway offline sandbox on port 8765, walks the guided demo with
@@ -87,12 +120,13 @@ red = fail / declined · grey = information. Who made something: Code grey, AI p
 | `app/scheduling.py` | F10: booking gate (qualification approved + form signed off), 3 GST slots, idempotent booking, confirmation email, officer outcomes, read-only officer view |
 | `app/tracker.py` | F11: one timeline per case built from the audit log; per-case CSV export |
 | `app/demo_path.py` | Admin guided demo: reset, then run Example Corp step by step, pausing at each human step (one action at a time) |
-| `scripts/ui_screenshots.py` | Dev tool: headless-browser screenshots of every page while walking the guided demo |
+| `scripts/ui_screenshots.py` | Dev tool: headless-browser screenshots of every page while walking the guided demo (and its AI branch) |
+| `scripts/evaluate.py`, `scripts/eval_optouts.py`, `data/faq/eval_set.json`, `data/eval/`, `data/optouts/` | The evaluation: labelled sets and the scripts that measure them |
 | `app/samples.py`, `data/rules/documents.json` | SAMPLE / SYNTHETIC documents (PDF with text layer + MRZ, PNG photo); checklist and thresholds |
 | `app/schema.sql`, `app/db.py` | SQLite schema and helpers |
-| `app/seed.py`, `data/seed/` | Synthetic personas: 21 mock LinkedIn profiles (one duplicate), 12 employers, 8 workers, 3 users |
+| `app/seed.py`, `data/seed/` | Synthetic personas: 22 mock LinkedIn profiles (one duplicate), 13 employers, 8 workers, 3 users; `fake_llm_extractions.json` (the offline model's one scripted extraction, D54) |
 | `app/main.py`, `static/` | FastAPI app and the plain HTML/JS UI |
-| `docs/DECISIONS.md` | Design decisions |
+| `docs/` | Requirements matrix, architecture, decisions, evaluation, privacy and production |
 
 ## Credits
 
@@ -100,11 +134,16 @@ Several building blocks are adapted from my earlier prototypes, Attenara and Att
 Multi-Agents (INERA). Each reused block names its origin in a comment: the `.env` loader, the
 SQLite helpers, the audit hash chain, the Gemini HTTP call and the UI design tokens and fonts.
 
-## Try it (M2)
+## Walkthrough
+
+The sections follow the case from lead to officer call. For the demo video, the quickest route is the
+**guided demo** in the last section.
+
+### Leads and outreach (F1, F2)
 
 Sign in as `reviewer`, open **Leads** and click, in order:
 
-1. **Import leads**: 21 mock profiles become 20 leads (one duplicate removed), ranked by score. Click a score to see its reasons.
+1. **Import leads**: 22 mock profiles become 21 leads (one duplicate removed), ranked by score. Click a score to see its reasons.
 2. **Run outreach**: every lead scoring 30 or more gets a personalised first email that discloses it was written by an AI.
 3. **Run follow-ups (+3 days)**: simulates three days passing. Click it again for the second follow-up; a third click sends nothing, because the limit is two.
 4. **Simulate "STOP" reply** on any row: that lead's outreach stops for good.
@@ -115,7 +154,7 @@ Every email is on the **Mail** page and every step is in the **Audit log**.
 
 **Rerunning the demo:** sign in as `admin` and click **Reset demo data** in the header, then type `RESET`. This clears all leads, cases, emails, opt-outs and client memory and reseeds the sandbox. The old audit log is first saved to `var/audit_archive/`. Set `DEMO_RESET_ENABLED=false` in `.env` to turn this off.
 
-## Try it (M3)
+### Conversation, memory and safety (F3, F5)
 
 After running outreach, open **Employer simulator**, pick a lead and reply as its (fictional) HR contact:
 
@@ -127,7 +166,7 @@ After running outreach, open **Employer simulator**, pick a lead and reply as it
 
 Every agent email passes an output guard (no guarantees, prices, legal advice or other clients' data; AI disclosure required). Each client's emails are remembered in that client's own memory only.
 
-## Try it (M4)
+### Qualification and review (F6, F7)
 
 Qualification starts by itself once an employer's replies give the core facts (destination, registration, roles, workers, hiring evidence, start date). On the **Leads** page, **Qualify now** runs it straight away.
 
@@ -139,7 +178,7 @@ Qualification starts by itself once an employer's replies give the core facts (d
 
 The score and every check with its reason are shown on each review item. The model never decides: it can only fill a missing fact, and its source is shown.
 
-## Try it (M5)
+### Documents and form (F8, F9)
 
 Documents are collected after a reviewer approves a qualification. Use **Harbor HVAC Services (fictional)** (`LEAD-LI-009`): send outreach, send its scripted reply, approve it on the **Review** page, then click **Documents & form** on its Leads row.
 
@@ -160,7 +199,7 @@ Upload your own file with the upload form: it is encrypted before storage. Try a
 
 Keen employer **Example Corp** (`LEAD-LI-001`) has two clean workers, for the end-to-end demo.
 
-## Try it (M6)
+### Officer call, tracking and the guided demo (F10, F11)
 
 **Guided demo (for the video).** Use three browser windows, one per role (for example a normal window plus two private windows), signed in as `admin`, `reviewer` and `officer`. Only the reviewer can approve (D51); admin sees the Review page read-only.
 
@@ -169,6 +208,8 @@ In the admin window open **Sandbox tools → Guided demo**, click **Start the gu
 1. **Reviewer window:** **Approve** the qualification on **Review**. Then, in the admin window, click **Run to the next human step**.
 2. **Reviewer window:** **Approve form** on **Review** (whole-form sign-off). Admin clicks **Run to the next human step** again, and the employer (simulated) books slot 1.
 3. **Officer window:** on **Officer simulation**, open the case (read-only summary and signed-off form) and record *completed*, *needs more info* or *no-show*.
+
+**Optional: Show AI extraction (D54).** Below the main steps, **Show AI extraction** runs a second lead, Sample Desert Contracting, without resetting anything. Its reply is vague: "about forty-odd people, mostly electricians and a few nurses, for our Doha site, starting in spring". Code reads the country, the registration number and "electricians". The AI extracts the worker count and the hiring evidence; offline, FakeLLM gives a fixed scripted extraction for exactly this email. On **Review** the reviewer sees those facts in amber ("AI-extracted · verify"), next to the employer's own words. They **Confirm** a fact that is right and **Correct** one that is not (for example, add Registered Nurse and set the exact count). Approve appears only once no amber fact is left.
 
 One step runs at a time: a second click while a step is running gets "still running" instead of colliding with it. If a step fails, the page says which one and why; clicking again retries it.
 
@@ -204,7 +245,7 @@ In the **Mail catcher** and the **Employer simulator**, each message shows a bad
 
 ## Progress
 
-Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full offline run (FakeLLM) at that commit.
+Milestone commits are tagged (`m1` … `m7`); `v1.0` marks the frozen version. Test counts are from the full offline run (FakeLLM) at that commit.
 
 | Milestone | What it delivers | Commit | Tests passing |
 |---|---|---|---|
@@ -220,8 +261,9 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 | M5 | F8 documents (encrypted at rest, audited views, code checks incl. MRZ and 6-month validity, document-injection gate, checklist, request email) and F9 form filling (recorded source for every field, blank when unknown, reviewer confirm/correct) | `887e416` (tag `m5`) | 479 |
 | M6 | Whole-form sign-off, F10 officer call (booking gate, 3 GST slots, no double booking, officer least privilege, SIMULATION outcomes), F11 case tracker from the audit log with CSV export and hash-chain check, restart at every pause point, guided demo | `d8a6ea5` (tag `m6`) | 501 |
 | UI fix | Guided demo fix (one step at a time, never stuck, end-to-end test), reviewer-only decisions (admin read-only), specimen passport and SAMPLE letterhead, UI clarity pass (one colour meaning, stepper, plain sentences, journey navigation) | `a777829` | 519 |
+| AI demo | Vague second lead; offline scripted AI extraction; Approve only after every AI-extracted fact is confirmed or corrected (D54); optional guided-demo branch | `45e563c` | 525 |
+| M7 | Brief test cases all named, requirements matrix, evaluation with real numbers (offline and Gemini), architecture (Mermaid), privacy and production note, clean-clone check, README final pass | M7 commit (tags `m7`, `v1.0`) | 527 |
 
-M7 completes the brief's test cases and the evaluation report.
 
 ## Licence
 

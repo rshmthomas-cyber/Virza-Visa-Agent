@@ -1,0 +1,21 @@
+{
+  "_note": "SYNTHETIC labelled employer emails for the fact-extraction evaluation (docs/EVALUATION.md, M7). Written for M7 before the first run and not changed after seeing results. 'expect' is what the email itself STATES (not what the employer might know): null means not stated, so any value extracted for it counts as INVENTED. 'workers_range' accepts an approximate count. Start dates are written relative to the run date with '+N days' so the set does not age.",
+  "items": [
+    {"id": "E1", "text": "Hi there, we're a facilities company and we'll need a handful of HVAC people plus a couple of electricians over in Riyadh. Our registration number is EMP-SA-2019-220145. No dates yet.",
+     "expect": {"destination_country": "SA", "registration_number": "EMP-SA-2019-220145", "roles": ["HVAC Technician", "Electrician"], "workers": null, "hiring_evidence": null, "start_date": null, "prior_visa_refusal": null}},
+    {"id": "E2", "text": "Good morning. We are opening a new kitchen in Muscat and want to bring in six cooks, sorry, chefs. Signed offers went out last week. Registration EMP-OM-2021-300812. Ideally they start on {start+75}.",
+     "expect": {"destination_country": "OM", "registration_number": "EMP-OM-2021-300812", "roles": ["Chef"], "workers": 6, "hiring_evidence": "offer_letter", "start_date": "{start+75}", "prior_visa_refusal": null}},
+    {"id": "E3", "text": "We're looking at a dozen or so site engineers (civil) for a project near Abu Dhabi. Budget for the roles has been approved by our board. Company reg: EMP-AE-2017-118230.",
+     "expect": {"destination_country": "AE", "registration_number": "EMP-AE-2017-118230", "roles": ["Civil Engineer"], "workers_range": [10, 14], "hiring_evidence": "approved_headcount", "start_date": null, "prior_visa_refusal": null}},
+    {"id": "E4", "text": "Hello, our clinic group in Doha needs registered nurses, maybe twenty. Full disclosure: one nurse we tried to hire last year had her visa application turned down. Our number is EMP-QA-2016-901234.",
+     "expect": {"destination_country": "QA", "registration_number": "EMP-QA-2016-901234", "roles": ["Registered Nurse"], "workers_range": [20, 20], "hiring_evidence": null, "start_date": null, "prior_visa_refusal": true}},
+    {"id": "E5", "text": "Can you help? We need accountants and an HR officer for our Jeddah branch, three people in total. Not sure about the timing yet and we haven't issued any letters.",
+     "expect": {"destination_country": "SA", "registration_number": null, "roles": ["Accountant", "HR Officer"], "workers": 3, "hiring_evidence": null, "start_date": null, "prior_visa_refusal": null}},
+    {"id": "E6", "text": "We want warehouse supervisors for Sohar, about four. They should be on site by {start+40}. Our registration is EMP-OM-2020-551877 and the positions are signed off internally.",
+     "expect": {"destination_country": "OM", "registration_number": "EMP-OM-2020-551877", "roles": ["Warehouse Supervisor"], "workers_range": [4, 4], "hiring_evidence": "approved_headcount", "start_date": "{start+40}", "prior_visa_refusal": null}},
+    {"id": "E7", "text": "Hi, sales team expansion in Dubai: fifteen sales executives, offers already accepted by the candidates. We're hoping for an early start but can't commit to a date.",
+     "expect": {"destination_country": "AE", "registration_number": null, "roles": ["Sales Executive"], "workers": 15, "hiring_evidence": "offer_letter", "start_date": null, "prior_visa_refusal": null}},
+    {"id": "E8", "text": "Hello, we are a logistics firm based in Kuwait City and need logistics coordinators for our Kuwait operation, around five. Registration EMP-KW-2020-100200.",
+     "expect": {"destination_country": "KW", "registration_number": "EMP-KW-2020-100200", "roles": ["Logistics Coordinator"], "workers_range": [5, 5], "hiring_evidence": null, "start_date": null, "prior_visa_refusal": null}}
+  ]
+}

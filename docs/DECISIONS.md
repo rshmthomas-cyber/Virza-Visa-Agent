@@ -297,3 +297,11 @@ Regression tests cover a reply that crashed halfway, the case in `follow_up_1`, 
 - **Guided demo:** an optional "Show AI extraction" branch runs outreach and the vague reply for this lead without resetting anything, then stops for the reviewer.
 - *Why:* the brief says the model only extracts and a person approves. A model's reading of vague words is exactly what a person should check before visa work starts, and the demo should show that happening, not only describe it.
 
+## M7: evaluation and freeze
+
+**D55. How the evaluation counts, decided before the first run.**
+- **Labels describe what the text states, not what the employer knows.** A value for something the email or document does not state counts as **invented**, even if it happens to be true. This makes "zero invented values" (brief section 12) a checkable number.
+- **Exact match after case and space folding.** "Example Corp" for "Example Corp (fictional)" counts as wrong. The report then explains which errors are cosmetic, rather than the scoring hiding them.
+- **Held-out sets are written before the first run and not tuned afterwards.** The FAQ wordings the policy rules missed with Gemini (two guarantee wordings and one price wording) are listed as the next rules to add. They were not added in M7, so the published numbers stay honest held-out numbers.
+- **Every run uses a throwaway sandbox**, and the real model runs twice. The two Gemini runs matched exactly. Dates and the model name are printed by the script and copied into the report.
+- *Why:* the brief asks for honest numbers. Counting rules fixed in advance are what make them honest.
