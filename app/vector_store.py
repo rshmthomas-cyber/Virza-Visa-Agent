@@ -49,20 +49,6 @@ def _check_client_id(client_id: Any) -> str:
 QUERY_ATTEMPTS = 3
 
 
-def _query(col, **kwargs):
-    """col.query with a short retry. Chroma occasionally reports "Error creating hnsw segment reader:
-    Nothing found on disk" when a just-written collection is read straight away; a moment later the
-    same query works. After the last attempt the error is raised to the caller, which fails safe."""
-    for attempt in range(1, QUERY_ATTEMPTS + 1):
-        try:
-            return col.query(**kwargs)
-        except chromadb.errors.ChromaError as e:
-            if attempt == QUERY_ATTEMPTS:
-                raise
-            log.warning("Chroma query failed (%s), retrying (%d/%d)", type(e).__name__, attempt, QUERY_ATTEMPTS)
-            time.sleep(0.25 * attempt)
-
-
 def client_collection_name(client_id: str) -> str:
     return "client_" + _check_client_id(client_id)
 
@@ -73,8 +59,28 @@ class ChromaStore:
     def __init__(self, path: Path, embedding_function, embedding_name: str):
         self.embedding_name = embedding_name
         self._ef = embedding_function
-        self._client = chromadb.PersistentClient(path=str(path / embedding_name),
-                                                 settings=Settings(anonymized_telemetry=False))
+        self._path = str(path / embedding_name)
+        self._client = self._open()
+
+    def _open(self):
+        return chromadb.PersistentClient(path=self._path, settings=Settings(anonymized_telemetry=False))
+
+    def _query(self, name: str, **kwargs):
+        """collection.query with a short retry. Chroma occasionally reports "Error creating hnsw segment
+        reader: Nothing found on disk" for a collection that was just written. Each retry reopens the
+        client (dropping any stale segment reader) and fetches the collection again. After the last
+        attempt the error goes to the caller, which fails safe (handover / no memory)."""
+        for attempt in range(1, QUERY_ATTEMPTS + 1):
+            try:
+                return self._collection(name).query(**kwargs)
+            except chromadb.errors.ChromaError as e:
+                if attempt == QUERY_ATTEMPTS:
+                    raise
+                log.warning("Chroma query failed (%s), reopening and retrying (%d/%d)",
+                            type(e).__name__, attempt, QUERY_ATTEMPTS)
+                time.sleep(0.25 * attempt)
+                self.close()
+                self._client = self._open()
 
     def close(self) -> None:
         """Release this client's Chroma system (file handles, segment readers). Safe to call twice.
@@ -113,7 +119,7 @@ class ChromaStore:
     def search_faq(self, query: str, k: int = 3) -> list[dict[str, Any]]:
         """Best FAQ answers for the query, one per FAQ id, nearest first."""
         col = self._collection(FAQ_COLLECTION)
-        res = _query(col, query_texts=[query], n_results=min(k * 4, max(col.count(), 1)))
+        res = self._query(FAQ_COLLECTION, query_texts=[query], n_results=min(k * 4, max(col.count(), 1)))
         out, seen = [], set()
         for m, d, matched in zip(res["metadatas"][0], res["distances"][0], res["documents"][0]):
             if m["faq_id"] in seen:
@@ -149,7 +155,8 @@ class ChromaStore:
         if col.count() == 0:
             return []
         try:
-            res = _query(col, query_texts=[query], n_results=min(k, col.count()), where={"client_id": client_id})
+            res = self._query(client_collection_name(client_id), query_texts=[query], n_results=min(k, col.count()),
+                              where={"client_id": client_id})
         except chromadb.errors.ChromaError:
             return []                                  # no context is safe; never another client's data
         out = []

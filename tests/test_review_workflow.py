@@ -121,24 +121,71 @@ def test_reviewer_rejection_declines_politely(imported):
     assert "Client asked to pause" not in _mails("LEAD-LI-001", "decline")[0]["body"]   # internal notes stay internal
 
 
-def test_reviewer_edit_is_rescored_by_code_and_approved(imported):
+def test_reviewer_edit_is_rescored_by_code_and_waits_for_a_fresh_approval(imported):
     case_id = contact("LEAD-LI-007")                                           # 80 workers -> escalated
     simulator.reply("LEAD-LI-007")
-    out = review.decide(_item(case_id)["id"], "edit", "MOCK-REV-001", note="First batch is 40",
-                        facts={"workers": "40"})
-    assert out["state"] == "documents_requested"
+    first = _item(case_id)["id"]
+    out = review.decide(first, "edit", "MOCK-REV-001", note="First batch is 40", facts={"workers": "40"})
+    assert (out["state"], out["outcome"], out["score"], out["paused_for_review"]) == ("human_review", "qualified", 100, True)
+    assert _mails("LEAD-LI-007", "next_steps") == []                          # an edit never approves
     rows = db.q("SELECT score, outcome, actor, facts FROM qualifications WHERE case_id=? ORDER BY id", (case_id,))
     assert [(r["score"], r["outcome"], r["actor"]) for r in rows] == [(85, "human_review", "agent"),
                                                                        (100, "qualified", "MOCK-REV-001")]
     assert db.loads(rows[1]["facts"], {})["sources"]["workers"]["source"] == "reviewer"
+    second = _item(case_id)                                                    # a NEW item with the new score
+    assert second["id"] == out["new_item_id"] != first and second["payload"]["score"] == 100
+    assert second["payload"]["sources"]["workers"] == {"source": "reviewer", "by": "MOCK-REV-001"}
+    done = review.decide(second["id"], "approve", "MOCK-REV-001")
+    assert done["state"] == "documents_requested" and len(_mails("LEAD-LI-007", "next_steps")) == 1
 
 
-def test_an_edit_cannot_approve_what_the_rules_forbid(imported):
+def test_an_edit_that_adds_an_escalation_goes_back_to_the_reviewer(imported):
     case_id = contact("LEAD-LI-001")
     simulator.reply("LEAD-LI-001")
-    out = review.decide(_item(case_id)["id"], "edit", "MOCK-REV-001", facts={"destination_country": "IN"})
-    assert out["state"] == "declined" and _mails("LEAD-LI-001", "next_steps") == []
+    out = review.decide(_item(case_id)["id"], "edit", "MOCK-REV-001", facts={"workers": "80"})
+    assert (out["state"], out["outcome"], out["decided_by"]) == ("human_review", "human_review", "escalation")
+    assert _item(case_id)["payload"]["escalations"] and _mails("LEAD-LI-001", "next_steps") == []
+
+
+def test_an_edit_that_drops_the_score_below_40_declines(imported):
+    case_id = contact("LEAD-LI-001")
+    simulator.reply("LEAD-LI-001")
+    out = review.decide(_item(case_id)["id"], "edit", "MOCK-REV-001",
+                        facts={"hiring_evidence": "", "workers": "", "registration_number": "", "roles": ""})
+    assert (out["state"], out["outcome"], out["decided_by"]) == ("declined", "declined", "score") and out["score"] < 40
+    assert review.pending(case_id) == [] and _mails("LEAD-LI-001", "next_steps") == []
+    assert "review_edit_scores_decline" in [e["action"] for e in audit.entries(case_id=case_id)]
+
+
+@pytest.mark.parametrize("bad_fact", [{"destination_country": "IN"}, {"registration_number": "EMP-AE-19-4821"},
+                                      {"roles": "Domestic Worker"}])
+def test_an_edit_cannot_approve_what_the_rules_forbid(imported, bad_fact):
+    case_id = contact("LEAD-LI-001")
+    simulator.reply("LEAD-LI-001")
+    out = review.decide(_item(case_id)["id"], "edit", "MOCK-REV-001", facts=bad_fact)
+    assert (out["state"], out["decided_by"]) == ("declined", "hard_decline") and _mails("LEAD-LI-001", "next_steps") == []
+    assert review.pending(case_id) == []
     assert "review_edit_forces_decline" in [e["action"] for e in audit.entries(case_id=case_id)]
+
+
+@pytest.mark.parametrize("lead_id", ["LEAD-LI-010", "LEAD-LI-011"])           # unsupported country / invalid registration
+def test_GATE_a_hard_decline_never_reaches_a_reviewer_and_cannot_be_reopened(client, lead_id):
+    """A hard decline is final in code: no review item is opened, so no edit or approval can reach it, and
+    neither a re-run nor a later email with different facts re-qualifies it."""
+    login(client, "reviewer")
+    client.post("/api/leads/import")
+    case_id = lead_id.replace("LEAD", "CASE")
+    client.post(f"/api/leads/{lead_id}/outreach", json={})
+    for _ in range(3):
+        client.post(f"/api/simulator/{lead_id}/reply", json={"action": "script"})
+    assert cases.get(case_id)["state"] == "declined"
+    assert db.q("SELECT decided_by FROM qualifications WHERE case_id=?", (case_id,))[0]["decided_by"] == "hard_decline"
+    assert db.q("SELECT id FROM review_items WHERE case_id=? AND kind='qualification'", (case_id,)) == []
+    assert client.post(f"/api/cases/{case_id}/qualify").status_code == 409
+    client.post(f"/api/simulator/{lead_id}/reply", json={"action": "custom", "text":
+                "Correction: we hire 10 Electricians for the UAE, registration EMP-AE-2021-440178, offer letters signed."})
+    assert cases.get(case_id)["state"] == "declined" and not workflow.paused(case_id)
+    assert _mails(lead_id, "next_steps") == []
 
 
 @pytest.mark.parametrize("decision, facts, message", [
@@ -159,6 +206,50 @@ def test_an_item_cannot_be_decided_twice(imported):
     with pytest.raises(review.ReviewError, match="already decided"):
         review.decide(item, "reject", "MOCK-ADM-001")
     assert len(_mails("LEAD-LI-001", "next_steps")) == 1
+
+
+def test_GATE_a_qualified_case_is_never_approved_without_a_person(imported):
+    """BUILD_BRIEF section 6: 70+ "qualifies" but STILL goes to human review. Nothing but an explicit
+    approve click moves it on: not the score, not a restart, not an edit, not the employer's next email."""
+    case_id = contact("LEAD-LI-001")
+    first = simulator.reply("LEAD-LI-001")["qualification"]
+    assert (first["outcome"], first["score"], first["paused_for_review"]) == ("qualified", 100, True)
+    simulator.reply("LEAD-LI-001")                                              # the employer writes again
+    workflow.reset()                                                            # and the server restarts
+    out = review.decide(_item(case_id)["id"], "edit", "MOCK-REV-001", facts={"workers": "12"})
+    assert (out["outcome"], out["score"], out["paused_for_review"]) == ("qualified", 100, True)
+    assert cases.get(case_id)["state"] == "human_review" and workflow.paused(case_id)
+    assert _mails("LEAD-LI-001", "next_steps") == []
+    review.decide(_item(case_id)["id"], "approve", "MOCK-REV-001")
+    assert cases.get(case_id)["state"] == "documents_requested"
+
+
+def test_ai_extracted_facts_are_labelled_for_the_reviewer(client):
+    """Facts the model filled in carry source "AI" through to the review item; the page labels them
+    "AI-extracted" with a "verify" tag."""
+    from app import facts
+    login(client, "reviewer")
+    client.post("/api/leads/import")
+    client.post("/api/leads/LEAD-LI-001/outreach", json={})
+    client.post("/api/simulator/LEAD-LI-001/reply", json={"action": "custom", "text": "We need help with UAE visas."})
+
+    class Extractor:
+        name, offline, model = "stub", False, "stub-1"
+
+        def generate_json(self, system, prompt):
+            return {"registration_number": {"value": "EMP-AE-2021-440178", "confidence": 0.9},
+                    "roles": {"value": ["Electrician"], "confidence": 0.9},
+                    "workers": {"value": 10, "confidence": 0.9},
+                    "hiring_evidence": {"value": "offer_letter", "confidence": 0.9},
+                    "start_date": {"value": "2099-06-01", "confidence": 0.9}}
+
+    found, sources = facts.from_case("CASE-LI-001", Extractor())
+    workflow.start("CASE-LI-001", found, sources)
+    item = client.get("/api/review").json()["pending"][0]
+    assert item["payload"]["sources"]["destination_country"]["source"] == "code"     # read from the email
+    assert item["payload"]["sources"]["registration_number"] == {"source": "AI", "confidence": 0.9, "model": "stub-1"}
+    js = open("static/app.js", encoding="utf-8").read()
+    assert 'AI: "AI-extracted"' in js and '<span class="pill sim">verify</span>' in js
 
 
 # ---------------------------------------------------------------- Restart

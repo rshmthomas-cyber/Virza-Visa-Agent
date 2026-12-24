@@ -65,11 +65,12 @@ def test_faq_collection_holds_no_client_data(store):
 
 
 # ---------------------------------------------------------------- Transient Chroma errors
-def test_a_transient_query_error_is_retried(monkeypatch):
+def test_a_transient_query_error_is_retried_on_a_reopened_client(monkeypatch):
     import chromadb.errors
-    from app import vector_store
+    from app import providers, vector_store
     monkeypatch.setattr(vector_store.time, "sleep", lambda s: None)
-    calls = []
+    store = providers.vector_store()
+    calls, clients = [], []
 
     class Flaky:
         def query(self, **kw):
@@ -77,7 +78,27 @@ def test_a_transient_query_error_is_retried(monkeypatch):
             if len(calls) < 3:
                 raise chromadb.errors.InternalError("Nothing found on disk")
             return {"ok": True}
-    assert vector_store._query(Flaky(), query_texts=["x"]) == {"ok": True} and len(calls) == 3
+
+    def collection(name):
+        clients.append(store._client)
+        return Flaky()
+    monkeypatch.setattr(store, "_collection", collection)
+    assert store._query("faq", query_texts=["x"]) == {"ok": True} and len(calls) == 3
+    assert len({id(c) for c in clients}) == 3                # a fresh client for every retry
+
+
+def test_a_query_that_keeps_failing_raises_after_the_last_attempt(monkeypatch):
+    import chromadb.errors
+    from app import providers, vector_store
+    monkeypatch.setattr(vector_store.time, "sleep", lambda s: None)
+    store = providers.vector_store()
+
+    class Broken:
+        def query(self, **kw):
+            raise chromadb.errors.InternalError("Nothing found on disk")
+    monkeypatch.setattr(store, "_collection", lambda name: Broken())
+    with pytest.raises(chromadb.errors.ChromaError):
+        store._query("faq", query_texts=["x"])
 
 
 def test_faq_search_failure_hands_the_question_over(seeded, monkeypatch):

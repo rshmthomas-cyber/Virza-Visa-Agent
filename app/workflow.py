@@ -1,8 +1,10 @@
 """Qualification + human review as a LangGraph workflow (F6 + F7), one thread per qualification run.
 
     qualify ──declined──────────────────────────────▶ decline ──▶ END
-       │
+       │                                                   ▲
        └─human_review / qualified─▶ open_review ─▶ review_gate (INTERRUPT) ─▶ apply_decision ─▶ END
+                                        ▲                                   (approve / reject)
+                                        └──────── edit: re-scored, not declined ───┘
 
 - qualify: runs app/qualification.py (code), stores the result, moves the case.
 - open_review: puts a "qualification" item in the reviewer queue (app/review.py).
@@ -10,8 +12,10 @@
   state is saved by the SQLite checkpointer (var/checkpoints.db), so it survives a restart: after
   a restart the reviewer's decision resumes the same thread.
 - apply_decision: approve -> documents_requested + "next steps" email; reject -> declined + polite
-  decline email; edit -> the reviewer's corrected facts are re-scored by the SAME code, then the
-  reviewer's approval applies unless the corrected facts force a hard decline.
+  decline email; edit -> the reviewer's corrected facts are re-scored by the SAME code and take the
+  normal route again: declined (hard rule or score under 40) -> decline email; otherwise a NEW
+  review item with the new score, and the run pauses again. An edit never approves: a "qualified"
+  score (70+) always waits for an explicit approve click (BUILD_BRIEF section 6).
 Side effects never happen inside review_gate (a node that calls interrupt() runs again on resume);
 the pattern is adapted from INERA app/graph.py (approval_gate / reply_gate).
 Nothing here calls a language model: decisions are code or a human.
@@ -41,7 +45,7 @@ class State(TypedDict, total=False):
     result: dict[str, Any]
     item_id: str
     decision: dict[str, Any]
-    final: str
+    final: str | None
 
 
 # ---------------------------------------------------------------- Nodes
@@ -109,16 +113,22 @@ def node_apply_decision(s: State) -> dict:
     d, case_id = s["decision"], s["case_id"]
     choice, actor, note = d["decision"], d["by"], d.get("note", "")
     if choice == "edit":
+        # An edit is never an approval. The corrected facts are re-scored by the SAME code and take the
+        # normal route again: declined -> decline email; otherwise a NEW review item showing the new score,
+        # and the run pauses again until a person explicitly approves or rejects it.
         facts = {**s["facts"], **(d.get("facts") or {})}
         meta = {**s.get("meta", {}), **{k: {"source": "reviewer", "by": actor} for k in (d.get("facts") or {})}}
-        result = qualification.qualify(facts)                         # the same code re-scores the edited facts
+        result = qualification.qualify(facts)
         _store(case_id, result, facts, meta, actor)
-        if result["outcome"] == qualification.DECLINED and result["decided_by"] == "hard_decline":
-            audit.record(actor, "review_edit_forces_decline", case_id=case_id, detail={"hard_decline": result["hard_decline"]})
+        if result["outcome"] == qualification.DECLINED:
+            action = "review_edit_forces_decline" if result["decided_by"] == "hard_decline" else "review_edit_scores_decline"
+            audit.record(actor, action, case_id=case_id,
+                         detail={"score": result["score"], "hard_decline": result["hard_decline"]})
             cases.set_state(case_id, "declined", actor=actor, detail={"by": "reviewer edit", "note": note})
-            _send(case_id, "decline", _decline_reasons(result))
-            return {"final": "declined", "result": result, "facts": facts}
-        choice = "approve"
+        else:
+            audit.record(actor, "review_edit_rescored", case_id=case_id,
+                         detail={"score": result["score"], "outcome": result["outcome"], "escalations": result["escalations"]})
+        return {"result": result, "facts": facts, "meta": meta, "final": None}
     if choice == "approve":
         cases.set_state(case_id, "documents_requested", actor=actor, detail={"note": note})
         _send(case_id, "next_steps")
@@ -133,6 +143,11 @@ def _route(s: State) -> str:
     return "decline" if s["result"]["outcome"] == qualification.DECLINED else "open_review"
 
 
+def _after_decision(s: State) -> str:
+    """Approve/reject end the run; an edit goes round again (decline, or a fresh review item)."""
+    return END if s.get("final") else _route(s)
+
+
 def build(checkpointer=None):
     g = StateGraph(State)
     g.add_node("qualify", node_qualify)
@@ -145,7 +160,7 @@ def build(checkpointer=None):
     g.add_edge("decline", END)
     g.add_edge("open_review", "review_gate")
     g.add_edge("review_gate", "apply_decision")
-    g.add_edge("apply_decision", END)
+    g.add_conditional_edges("apply_decision", _after_decision, ["decline", "open_review", END])
     return g.compile(checkpointer=checkpointer)
 
 

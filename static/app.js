@@ -252,11 +252,18 @@ const FACT_FIELDS = [["destination_country", "Destination (code)"], ["registrati
   ["roles", "Roles (comma separated)"], ["workers", "Workers"], ["hiring_evidence", "Hiring evidence"],
   ["start_date", "Start date (YYYY-MM-DD)"], ["prior_visa_refusal", "Prior visa refusal"]];
 
+// Where each fact came from (app/facts.py). AI-extracted facts are marked so the reviewer verifies them.
+const SOURCE_LABEL = { AI: "AI-extracted", code: "Read by code", reviewer: "Reviewer-edited" };
+
 function sourceTag(src) {
   if (!src) { return '<span class="muted">not provided</span>'; }
-  const kind = src.source === "AI" ? "ai" : "tpl";
-  const extra = src.source === "AI" ? ` · confidence ${src.confidence}` : src.source === "reviewer" ? ` · ${esc(src.by)}` : "";
-  return `<span class="pill ${kind}" title="${esc(src.evidence || "")}">${esc(src.source)}${extra}</span>`;
+  const label = SOURCE_LABEL[src.source] || src.source;
+  if (src.source === "AI") {
+    return `<span class="pill ai" title="Extracted by ${esc(src.model || "the model")}; not confirmed by code">${label} · confidence ${esc(src.confidence)}</span>
+      <span class="pill sim">verify</span>`;
+  }
+  const extra = src.source === "reviewer" ? ` · ${esc(src.by)}` : "";
+  return `<span class="pill tpl" title="${esc(src.evidence || "")}">${label}${extra}</span>`;
 }
 
 function qualificationHtml(p) {
@@ -272,12 +279,14 @@ function qualificationHtml(p) {
     <ul class="reasons">${(p.reasons || []).slice(0, 1 + (p.escalations || []).length).map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
     <table class="steps"><thead><tr><th>Check</th><th>Points</th><th>Result</th><th>Reason</th></tr></thead><tbody>${checks}</tbody></table>
     <h3>Facts used</h3>
-    <table class="steps"><thead><tr><th>Fact</th><th>Value</th><th>Source</th></tr></thead><tbody>${facts}</tbody></table>`;
+    <table class="steps"><thead><tr><th>Fact</th><th>Value</th><th>Source</th></tr></thead><tbody>${facts}</tbody></table>
+    ${Object.values(p.sources || {}).some((s) => s && s.source === "AI")
+      ? '<p class="muted">Facts marked <strong>AI-extracted</strong> were filled in by the model, not read by code: check them against the employer\'s emails before approving.</p>' : ""}`;
 }
 
 function editFormHtml(item) {
   const f = item.payload.facts || {};
-  return `<details class="how"><summary>Edit facts (re-scored by the same code)</summary><div class="edit-grid">
+  return `<details class="how"><summary>Edit facts (re-scored by the same code; does not approve)</summary><div class="edit-grid">
     ${FACT_FIELDS.map(([k, label]) => {
       const v = Array.isArray(f[k]) ? f[k].join(", ") : f[k] ?? "";
       if (k === "prior_visa_refusal") {
@@ -289,7 +298,8 @@ function editFormHtml(item) {
       }
       return `<label>${esc(label)} <input data-fact="${k}" value="${esc(v)}"></label>`;
     }).join("")}</div>
-    <button type="button" class="secondary" data-decide="edit" data-item="${esc(item.id)}">Save edits and approve</button></details>`;
+    <button type="button" class="secondary" data-decide="edit" data-item="${esc(item.id)}">Save edits and re-score</button>
+    <p class="muted">Re-scored by the same code. This does not approve: a declined result is declined; otherwise a new review item appears for you to approve.</p></details>`;
 }
 
 async function renderReview() {
@@ -334,7 +344,8 @@ async function renderReview() {
       try {
         const r = await (await api(`/api/review/${b.dataset.item}/decide`, body)).json();
         await renderReview();
-        document.getElementById("review-result").innerHTML = `<span class="pill ok">${esc(r.item_id)}: ${esc(r.decision)} → case state ${esc(r.state)}</span>`;
+        const next = r.new_item_id ? ` · re-scored ${esc(r.score)} (${esc(r.outcome)}): new item ${esc(r.new_item_id)} waits for approval` : "";
+        document.getElementById("review-result").innerHTML = `<span class="pill ok">${esc(r.item_id)}: ${esc(r.decision)} → case state ${esc(r.state)}${next}</span>`;
       } catch (e) { document.getElementById("review-result").textContent = e.message; }
     };
   });

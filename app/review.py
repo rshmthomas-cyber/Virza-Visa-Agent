@@ -107,7 +107,11 @@ def decide(item_id: str, decision: str, actor: str, note: str = "", facts: dict[
     outcome: dict[str, Any] = {"item_id": item_id, "decision": decision}
     if item["kind"] == "qualification":
         from . import workflow                      # imported here: workflow itself uses open_item()
-        outcome.update(workflow.resume(case_id, {"decision": decision, "by": actor, "note": note, "facts": edited}))
+        run = workflow.resume(case_id, {"decision": decision, "by": actor, "note": note, "facts": edited})
+        new_item = run.pop("item_id", None)
+        outcome.update(run)
+        if run["paused_for_review"]:                # an edit was re-scored: a fresh item waits for approval
+            outcome["new_item_id"] = new_item
     elif item["kind"] == "possible_opt_out":
         if decision == "resume":
             cases.clear_flag(case_id, "possible_opt_out", actor=actor, detail={"item": item_id, "note": note})
