@@ -145,13 +145,13 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 
 | Milestone | What it delivers | Commit | Tests passing |
 |---|---|---|---|
-| M1 | Skeleton: config, interfaces + mocks, SQLite schema, Chroma store with client isolation, hash-chained audit log, roles, seed data, UI shell | `daa6014` (tag `m1`) | 61 |
-| M2 | F1 lead intake (dedupe, priority score) and F2 outreach (AI disclosure, max 2 follow-ups, opt-out, outbox idempotency) | `4aa453e` (tag `m2`) | 98 |
-| M2+ | Leads page low-priority status with audited override; admin "Reset demo data" | `345f5eb` | 105 |
-| M3 | F3 conversation (FAQ answers, handover), F5 per-client memory, opt-out first, injection screen, output guard, employer simulator | `948060c` (tag `m3`) | 175 |
-| M3 fix | Opt-out gate: structural rules + offline semantic check, 80-reply evaluation set, `docs/EVALUATION.md` | `b0fba8b` | 290 |
-| M3+ | Provable authorship: one writer, source/model/hashes per email, badges and "How this reply was made" | `14f9b1a` | 316 |
-| M4 | F6 qualification in code (decision order, D12 roles, escalations, bands), LangGraph reviewer approval that survives a restart, reviewer dashboard | tag `m4` | 415 |
+| M1 | Skeleton: config, interfaces + mocks, SQLite schema, Chroma store with client isolation, hash-chained audit log, roles, seed data, UI shell | `e66d117` (tag `m1`) | 61 |
+| M2 | F1 lead intake (dedupe, priority score) and F2 outreach (AI disclosure, max 2 follow-ups, opt-out, outbox idempotency) | `e036484` (tag `m2`) | 98 |
+| M2+ | Leads page low-priority status with audited override; admin "Reset demo data" | `ad0b7c5` | 105 |
+| M3 | F3 conversation (FAQ answers, handover), F5 per-client memory, opt-out first, injection screen, output guard, employer simulator | `1a06c66` (tag `m3`) | 175 |
+| M3 fix | Opt-out gate: structural rules + offline semantic check, 80-reply evaluation set, `docs/EVALUATION.md` | `72d39e7` | 290 |
+| M3+ | Provable authorship: one writer, source/model/hashes per email, badges and "How this reply was made" | `8b696fe` | 316 |
+| M4 | F6 qualification in code (decision order, D12 roles, escalations, bands), LangGraph reviewer approval that survives a restart, reviewer dashboard | `b56e9c9` (tag `m4`) | 415 |
 
 F7 to F11 arrive in M5 to M7.
 
