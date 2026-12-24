@@ -139,3 +139,7 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 | M3+ | Provable authorship: one writer, source/model/hashes per email, badges and "How this reply was made" | `14f9b1a` | 316 |
 
 F6 to F11 arrive in M4 to M7.
+
+## Licence
+
+Copyright (c) 2026 Reshma Thomas. All rights reserved. This code is shared for evaluation by BVS Global only; no permission is granted to use, copy, modify or distribute it. See [LICENSE](LICENSE).
