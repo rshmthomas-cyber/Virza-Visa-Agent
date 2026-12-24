@@ -1,4 +1,6 @@
-# BVS Visa Processing Agent (assessment prototype)
+# virza. — Governed Visa Processing Agent (sandbox)
+
+Virza · independent prototype prepared for the BVS Global AI Executive assessment · synthetic data only.
 
 An AI agent that finds employer clients for a visa processing company and prepares their
 applications, from mock-LinkedIn lead to a booked (mock) visa-officer call, with a human

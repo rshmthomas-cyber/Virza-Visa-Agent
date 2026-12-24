@@ -26,12 +26,14 @@ from typing import Any, Callable
 from . import audit, leads, memory, pii, providers, reference_data, safety
 from .llm import LLMError
 
-AI_DISCLOSURE = ("About this message: it was written and sent by an AI assistant for BVS Global, "
-                 "not by a person. A human consultant reviews every qualified enquiry before any visa work starts.")
+# Sign-off and disclosure name the agent as FAQ-08 does: an AI assistant, acting for BVS Global.
+AGENT_NAME = "Virza, an AI assistant, on behalf of BVS Global (sandbox demo)"
+AI_DISCLOSURE = ("About this message: it was written and sent by Virza, an AI assistant, on behalf of BVS Global "
+                 "(sandbox demo), not by a person. A human consultant reviews every qualified enquiry before any visa work starts.")
 OPT_OUT_LINE = "Reply STOP or ask to be removed, and all emails from us stop straight away."
 SANDBOX_FOOTER = "SANDBOX: synthetic test message delivered to a local mail catcher. Nothing left this machine."
 SUBJECT_PREFIX = "[SANDBOX] "
-SIGNATURE = "Kind regards,\nBVS Global visa team (AI assistant)"
+SIGNATURE = "Kind regards,\n" + AGENT_NAME
 
 INJECTION_REPLY = ("Thank you for your message. I cannot act on instructions to change our process or to approve "
                    "anything: qualification follows fixed rules, every decision is checked by a human reviewer, and "
@@ -159,12 +161,12 @@ class AITask:
 _BANNED_IN_OPENING = ("guarantee", "promise", "100%", "price", "cost", "fee", "$", "aed", "sar", "qar", "omr")
 
 OPENING_SYSTEM = ("You write ONE friendly, professional opening sentence (max 35 words) for a first B2B email "
-                  "from BVS Global's AI assistant to an HR contact. Mention their company and hiring need if given. "
+                  "from Virza, BVS Global's AI assistant, to an HR contact. Mention their company and hiring need if given. "
                   "Do not mention prices, do not promise or guarantee anything, do not invent facts. "
                   "Return only the sentence.")
 
 REPLY_SYSTEM = (
-    "You are the AI email assistant of BVS Global, a company that prepares work-visa applications for "
+    "You are Virza, the AI email assistant of BVS Global, a company that prepares work-visa applications for "
     "registered employers. Write the body of a short, friendly reply (no greeting, no signature). Rules: "
     "use ONLY the verified FAQ answers given to you for facts; if an item is marked HANDOVER, say you do not "
     "know and a human consultant will reply; never promise or guarantee approval; never quote prices; never "

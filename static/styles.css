@@ -25,8 +25,12 @@ a { color: var(--teal-700); }
 
 header { background: var(--navy); color: #fff; }
 .topbar { display: flex; align-items: center; gap: 14px; padding: 0 24px; height: 52px; }
-.wordmark { font-size: 18px; font-weight: 700; }
+/* wordmark in Attenara style: lowercase name, teal full stop */
+.wordmark { font-size: 20px; font-weight: 700; letter-spacing: -.3px; line-height: 1; }
 .wordmark .dot { color: #5EEAD4; }
+.login-mark { color: var(--navy); font-size: 28px; margin: 0 0 6px; }
+.login-mark .dot { color: var(--teal); }
+.app-footer { text-align: center; font-size: 12px; color: #64748B; padding: 16px 24px 24px; }
 .topbar .spacer { flex: 1; }
 .who { font-size: 13px; color: #CBD5E1; }
 nav { display: flex; gap: 4px; padding: 0 16px 8px; flex-wrap: wrap; }

@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Sign in · BVS Visa Agent (sandbox)</title>
+  <title>Sign in · Virza - Governed Visa Processing Agent (sandbox)</title>
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
   <div class="sandbox-banner">SANDBOX · SYNTHETIC DATA ONLY · nothing leaves this machine</div>
   <main>
     <div class="card login">
-      <h1>BVS Visa Agent</h1>
-      <p class="muted">Assessment prototype. Sign in with a demo user (see README).</p>
+      <h1 class="wordmark login-mark">virza<span class="dot">.</span></h1>
+      <p class="muted">Governed Visa Processing Agent · assessment prototype. Sign in with a demo user (see README).</p>
       <form id="login-form">
         <label for="username">Username</label>
         <input id="username" name="username" autocomplete="username" required>
@@ -25,6 +25,7 @@
       </p>
     </div>
   </main>
+  <footer class="app-footer">Virza · independent prototype prepared for the BVS Global AI Executive assessment · synthetic data only</footer>
   <script>
     document.getElementById("login-form").addEventListener("submit", async (event) => {
       event.preventDefault();

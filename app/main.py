@@ -33,7 +33,7 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="BVS Visa Processing Agent (SANDBOX)", lifespan=lifespan)
+app = FastAPI(title="Virza - Governed Visa Processing Agent (SANDBOX)", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
 
 
