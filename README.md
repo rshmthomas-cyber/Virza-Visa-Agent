@@ -123,6 +123,17 @@ Every outgoing email is written by one function and says who wrote it:
 
 In the **Mail catcher** and the **Employer simulator**, each message shows a badge (`AI-written · Gemini 3.5 Flash-Lite`, `Template · no AI` or `Fallback · …`). Open a message to see each part labelled and the steps panel.
 
-## Status
+## Progress
 
-M1 (skeleton), M2 (F1 lead intake, F2 outreach) and M3 (F3 conversation, F5 memory, injection screen, output guard, employer simulator) are complete. F6 to F11 arrive in M4 to M7.
+Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full offline run (FakeLLM) at that commit.
+
+| Milestone | What it delivers | Commit | Tests passing |
+|---|---|---|---|
+| M1 | Skeleton: config, interfaces + mocks, SQLite schema, Chroma store with client isolation, hash-chained audit log, roles, seed data, UI shell | `daa6014` (tag `m1`) | 61 |
+| M2 | F1 lead intake (dedupe, priority score) and F2 outreach (AI disclosure, max 2 follow-ups, opt-out, outbox idempotency) | `4aa453e` (tag `m2`) | 98 |
+| M2+ | Leads page low-priority status with audited override; admin "Reset demo data" | `345f5eb` | 105 |
+| M3 | F3 conversation (FAQ answers, handover), F5 per-client memory, opt-out first, injection screen, output guard, employer simulator | `948060c` (tag `m3`) | 175 |
+| M3 fix | Opt-out gate: structural rules + offline semantic check, 80-reply evaluation set, `docs/EVALUATION.md` | `b0fba8b` | 290 |
+| M3+ | Provable authorship: one writer, source/model/hashes per email, badges and "How this reply was made" | `14f9b1a` | 316 |
+
+F6 to F11 arrive in M4 to M7.
