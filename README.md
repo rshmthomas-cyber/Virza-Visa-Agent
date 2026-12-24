@@ -204,7 +204,7 @@ Milestone commits are tagged (`m1`, `m2`, …). Test counts are from the full of
 | M4 fix | An edit never approves (re-scored, then a fresh approval); AI-extracted facts labelled on the Review page | `38a15b2` | 424 |
 | D39 | Declines only on verified facts: an AI-extracted deciding fact (hard rule or score) goes to the reviewer to confirm or correct | `fa0c142` | 438 |
 | M5 | F8 documents (encrypted at rest, audited views, code checks incl. MRZ and 6-month validity, document-injection gate, checklist, request email) and F9 form filling (recorded source for every field, blank when unknown, reviewer confirm/correct) | `887e416` (tag `m5`) | 479 |
-| M6 | Whole-form sign-off, F10 officer call (booking gate, 3 GST slots, no double booking, officer least privilege, SIMULATION outcomes), F11 case tracker from the audit log with CSV export and hash-chain check, restart at every pause point, guided demo | `TBD` (tag `m6`) | 501 |
+| M6 | Whole-form sign-off, F10 officer call (booking gate, 3 GST slots, no double booking, officer least privilege, SIMULATION outcomes), F11 case tracker from the audit log with CSV export and hash-chain check, restart at every pause point, guided demo | `d8a6ea5` (tag `m6`) | 501 |
 
 M7 completes the brief's test cases and the evaluation report.
 
