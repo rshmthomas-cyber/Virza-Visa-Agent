@@ -201,8 +201,12 @@ flowchart LR
     MCP["Virza MCP server<br/>read-only, role-checked"]
     OCA["Officer-call assistant<br/>brief · transcript · summary"]
   end
-  LS1 & LS2 & LS3 -->|LeadSource interface| LI["Lead intake<br/>(dedupe, score)"]
-  MCP -->|read only| DB[("Cases, review items,<br/>audit log")]
+  subgraph today["Virza today (built)"]
+    LI["Lead intake<br/>(dedupe, score)"]
+    DB[("Cases, review items,<br/>audit log")]
+  end
+  LS1 & LS2 & LS3 -->|LeadSource interface| LI
+  MCP -->|read only| DB
   CP["Copilot / Claude"] --> MCP
   OCA -->|"facts marked AI-extracted · verify"| OF["Officer (human)"]
   OF -->|decides| DB
