@@ -5,7 +5,7 @@ log, ChromaDB for the FAQ and per-client memory, and LangGraph for the two human
 outside system (LinkedIn, email, calendar, video, the visa officer) is a local mock behind an interface.
 The LLM (Gemini, or the offline FakeLLM) only drafts text and extracts facts. It decides nothing.
 
-Design decisions are numbered D1–D54 in [DECISIONS.md](DECISIONS.md); this page shows how the parts fit.
+Design decisions are numbered D1–D57 in [DECISIONS.md](DECISIONS.md); this page shows how the parts fit.
 
 ## 1. Components
 
@@ -186,3 +186,54 @@ sequenceDiagram
 | Integrations | `app/interfaces.py`, `app/providers.py`, `app/mocks/`, `app/llm.py` |
 | Data | `data/rules/`, `data/faq/`, `data/seed/`, `data/optouts/`, `data/eval/`, `data/forms/` |
 | Sandbox tools | `app/simulator.py`, `app/demo_path.py`, `app/demo_reset.py`, `scripts/` |
+
+## 6. Future integrations (not built: future)
+
+> **Not built: future.** None of the three items below exists in this repository. They are
+> written down so the design leaves room for them; nothing here is a claim about the prototype.
+
+```mermaid
+flowchart LR
+  subgraph future["Not built: future"]
+    LS1["LinkedIn Lead Sync<br/>(consented Lead Gen Form leads)"]
+    LS2["Zoho CRM"]
+    LS3["Website form"]
+    MCP["Virza MCP server<br/>read-only, role-checked"]
+    OCA["Officer-call assistant<br/>brief · transcript · summary"]
+  end
+  LS1 & LS2 & LS3 -->|LeadSource interface| LI["Lead intake<br/>(dedupe, score)"]
+  MCP -->|read only| DB[("Cases, review items,<br/>audit log")]
+  CP["Copilot / Claude"] --> MCP
+  OCA -->|"facts marked AI-extracted · verify"| OF["Officer (human)"]
+  OF -->|decides| DB
+```
+
+**1. More lead sources behind `LeadSource` (not built: future).** Today `providers.lead_source()` returns
+`MockLinkedIn`. A real source is one more class with the same `fetch_profiles()` method
+(`app/interfaces.py`); lead intake, de-duplication, scoring and outreach do not change.
+- **LinkedIn Lead Sync:** only leads who filled in one of BVS Global's own Lead Gen Forms and consented
+  there. It needs LinkedIn's approval for API access and a verified company page. No scraping, no people
+  search, no automated messages on LinkedIn.
+- **Zoho CRM:** contacts that BVS Global already holds, read through the CRM's API.
+- **Website form:** the employer's own enquiry on the BVS Global site.
+
+Each lead keeps its source, so an opt-out or a deletion request can be traced back and honoured.
+
+**2. Virza as an MCP server (not built: future).** A small Model Context Protocol server would let staff ask
+Copilot or Claude about their work, through read-only tools such as `get_case_status(case_id)` and
+`list_my_pending_reviews()`. Every call signs in as the staff member and goes through the same role check as
+the web app (`require_role`), so an officer sees only what an officer may see, and every call is audited.
+**Approvals, rejections, sign-offs, overrides and opt-out decisions are never available through MCP;** they
+stay in the web app, made by a signed-in person (D51).
+
+**3. Officer-call assistant (not built: future).** Support around the officer call, never instead of it:
+- **Before the call:** a brief from the case record (qualification, documents, form, open flags).
+- **During the call:** a transcript, only after every participant has been told and has agreed to the
+  recording.
+- **After the call:** a summary. Any fact that changes the case is marked **"AI-extracted · verify"** and the
+  officer confirms or corrects it, exactly like the reviewer does today (D54). Nothing is applied unverified.
+
+The officer call itself stays a conversation between people. Voice AI would be used only for disclosed,
+low-stakes tasks: appointment reminders, rescheduling and chasing missing documents. Each such call says
+at the start that it is an automated assistant, and an opt-out ("don't call me again", or any opt-out
+by email) stops all calls as well as emails.

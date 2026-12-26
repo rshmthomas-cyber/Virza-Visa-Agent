@@ -1,3 +1,5 @@
+> Working specification written by Reshma Thomas to direct the AI coding assistant; derived from the BVS Global assessment brief.
+
 # BUILD_BRIEF.md — BVS Visa Processing Agent (assessment build)
 
 Read this whole file before writing any code. It is the specification for this repository.

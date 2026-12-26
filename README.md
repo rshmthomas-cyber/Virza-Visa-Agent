@@ -42,6 +42,15 @@ Every step is in a hash-chained audit log.
 Three of the v1.1 gains come from wordings that are now in the policy rules, so they are no longer
 held out; EVALUATION.md explains each change.
 
+**Future integrations (not built: future).** Three extensions are designed but not built
+([ARCHITECTURE.md §6](docs/ARCHITECTURE.md)): more lead sources behind the same `LeadSource` interface
+(LinkedIn Lead Sync for consented Lead Gen Form leads only, which needs LinkedIn's approval and a verified
+company page, with no scraping or people search; Zoho CRM; the website form); Virza as a read-only,
+role-checked MCP server for Copilot or Claude (`get_case_status`, `list_my_pending_reviews`), with approvals
+never available through it; and an officer-call assistant (pre-call brief, consented transcript, post-call
+summary whose fact changes are marked "AI-extracted · verify" for the officer), while the call itself stays
+human and voice AI is used only for disclosed low-stakes tasks such as reminders, with opt-outs honoured.
+
 ## Run it (one command)
 
 Windows (PowerShell):

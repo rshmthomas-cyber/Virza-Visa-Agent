@@ -95,6 +95,16 @@ real workers could use it.
 12. **Monitoring:** model-call logging (prompt hash, model, latency, cost), alerts on handover and
     hold rates, and a review of the opt-out and injection queues.
 
+**Voice and call recording (only if the future officer-call assistant is built; not built today)**
+- **Consent:** record or transcribe a call only after every participant has been told and has agreed, and
+  record that consent in the audit log. Without consent the call goes ahead without a recording.
+- **Disclosure:** any automated voice call (reminders, rescheduling, document chasing) says at the start
+  that it is an AI assistant. The officer call itself is never made by voice AI.
+- **Opt-out:** "don't call me again", or an opt-out by email, stops calls and emails alike.
+- **Retention:** recordings and transcripts are personal data. Keep them encrypted, only as long as the
+  retention schedule allows (step 3), delete them on request, and keep the verified summary rather than
+  the audio where that is enough. Transcripts are tokenised before any model sees them, as emails are today.
+
 **Process**
 13. **Re-measure the evaluation on real, consented and anonymised samples** before switching on any AI
     step. Keep the human gates (qualification approval, form sign-off) in place permanently, not only at launch.
