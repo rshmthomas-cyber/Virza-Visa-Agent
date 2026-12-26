@@ -243,6 +243,14 @@ def combine(code_result: str, llm_result: str | None) -> str:
     return max(code_result, llm_result or NOT_OPT_OUT, key=_ORDER.index)
 
 
+def combine_with_model(code_result: str, llm_result: str | None) -> str:
+    """D56: the model alone can HOLD a case, never stop it. A model "yes" when the code checks found
+    no opt-out becomes UNSURE: all outreach to the employer pauses until the reviewer decides
+    "opt-out" (stop for good) or "not an opt-out" (resume). Code results are unchanged."""
+    capped = UNSURE if llm_result == OPT_OUT else llm_result
+    return combine(code_result, capped)
+
+
 def is_opted_out(email: str) -> bool:
     return db.q1("SELECT 1 FROM opt_outs WHERE email_norm=?", (email.strip().lower(),)) is not None
 

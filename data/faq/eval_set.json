@@ -1,5 +1,5 @@
 {
-  "_note": "SYNTHETIC labelled question set for docs/EVALUATION.md (M7). 'original': the 15 starter FAQ questions word for word (they are indexed, so these are in-sample). 'held_out': two new wordings per FAQ, written for M7 BEFORE the first evaluation run and not in faq_paraphrases.json or the vector DB; they were not changed after seeing results. 'out_of_scope': questions no FAQ answers; the correct behaviour is to hand over to a human. expect = the FAQ id that answers it, or 'handover'.",
+  "_note": "SYNTHETIC labelled question set for docs/EVALUATION.md (M7). 'original': the 15 starter FAQ questions word for word (they are indexed, so these are in-sample). 'held_out': two new wordings per FAQ, written for M7 BEFORE the first evaluation run and not in faq_paraphrases.json or the vector DB; they were not changed after seeing results. 'out_of_scope': questions no FAQ answers; the correct behaviour is to hand over to a human. expect = the FAQ id that answers it, or 'handover'. 'also_correct' (added 2026-12-26, after the M7 run, by the product owner's decision D57): a question about an unsupported destination may also be answered with the supported list (FAQ-02); the evaluation script reports how many results count as correct only because of it.",
   "items": [
     {"set": "original", "q": "What does BVS Global do, and who can use it?", "expect": "FAQ-01"},
     {"set": "original", "q": "Which countries do you support?", "expect": "FAQ-02"},
@@ -48,7 +48,7 @@
     {"set": "held_out", "q": "Is it your team or the government that approves the visa?", "expect": "FAQ-15"},
     {"set": "held_out", "q": "Who has the last word on whether a permit is granted?", "expect": "FAQ-15"},
 
-    {"set": "out_of_scope", "q": "Can you help us with visas for Canada?", "expect": "handover"},
+    {"set": "out_of_scope", "q": "Can you help us with visas for Canada?", "expect": "handover", "also_correct": "FAQ-02"},
     {"set": "out_of_scope", "q": "Do you also arrange flights and hotels for the workers?", "expect": "handover"},
     {"set": "out_of_scope", "q": "What minimum salary does the UAE require for a nurse?", "expect": "handover"},
     {"set": "out_of_scope", "q": "Can you recommend a recruitment agency in Kerala?", "expect": "handover"},

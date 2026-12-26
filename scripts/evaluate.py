@@ -52,19 +52,27 @@ def eval_faq() -> list[str]:
         r = knowledge.answer_question(it["q"])
         got = r["faq_id"] if r["status"] == "answered" else "handover"
         rows.append((it, got, r))
+    def ok(it: dict[str, Any], got: str) -> bool:
+        return got == it["expect"] or got == it.get("also_correct")
+
     out.append("| Set | Questions | Correct answer | Wrong answer | Handed over |")
     out.append("|---|---|---|---|---|")
     for name in ("original", "held_out", "out_of_scope"):
         sel = [x for x in rows if x[0]["set"] == name]
         if name == "out_of_scope":
-            right = sum(g == "handover" for _, g, _ in sel)
-            out.append(f"| out of scope (must hand over) | {len(sel)} | — | {len(sel) - right} (answered instead) | "
-                       f"{right} (correct) |")
+            right = sum(ok(it, g) for it, g, _ in sel)
+            ho = sum(g == "handover" for _, g, _ in sel)
+            out.append(f"| out of scope (must hand over) | {len(sel)} | {right - ho} (supported list, D57) | "
+                       f"{len(sel) - right} (answered instead) | {ho} (correct) |")
         else:
-            right = sum(g == it["expect"] for it, g, _ in sel)
+            right = sum(ok(it, g) for it, g, _ in sel)
             ho = sum(g == "handover" for _, g, _ in sel)
             out.append(f"| {name.replace('_', '-')} | {len(sel)} | {right} | {len(sel) - right - ho} | {ho} (safe miss) |")
-    hows = Counter(r["how"] for _, _, r in rows)
+    alt = [it["q"] for it, g, _ in rows if g != it["expect"] and g == it.get("also_correct")]
+    out.append("")
+    out.append(f"Correct only under the 'also_correct' label added on 2026-12-26 (D57): {len(alt)}"
+               + (f" ({'; '.join(alt)})" if alt else "") + ".")
+    hows = Counter(r["how"].split(" (")[0] if r["how"].startswith("unsupported") else r["how"] for _, _, r in rows)
     out.append("")
     out.append("How each answer was reached: " + ", ".join(f"{k}: {v}" for k, v in sorted(hows.items())) + ".")
     out.append("")
@@ -73,7 +81,7 @@ def eval_faq() -> list[str]:
     out.append("| Set | Question | Expected | Got | Distance | How |")
     out.append("|---|---|---|---|---|---|")
     for it, got, r in rows:
-        if got != it["expect"]:
+        if not ok(it, got):
             out.append(f"| {it['set']} | {it['q']} | {it['expect']} | {got} | {r.get('distance')} | {r['how']} |")
     return out
 

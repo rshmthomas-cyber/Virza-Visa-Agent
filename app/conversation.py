@@ -10,8 +10,12 @@ handle_inbound(lead_id, body):
      audited, a human gets a tough_case item, and the text is never sent to the model or stored
      in vector memory. The lead gets a fixed, safe reply.
   3. LLM SECOND OPT-OUT CHECK, only for clean emails the code checks found no opt-out in. It can
-     only make the result stricter ("unsure" -> hold, a confident yes -> stop); it can never let
-     an email through. Opt-out and hold decisions taken by code never call the model.
+     only make the result stricter, and only up to a HOLD (D56): the model alone never stops
+     outreach for good; a person decides. It can never let an email through. Opt-out and hold
+     decisions taken by code never call the model.
+  While a case is ON HOLD, ALL outreach to that employer pauses: no reply, no follow-up, nothing
+  queued (outreach.on_hold blocks at queue and at delivery). A new email is still checked for a
+  clear opt-out (which stops for good), and is recorded, but gets no answer until the reviewer decides.
   4. ANSWER: each question is answered from the FAQ (app/knowledge.py) or handed over to a human.
      The reply text comes from app/writer.py write_email(), the only writer: template (offline),
      the LLM from the verified FAQ answers and THIS client's memory only (PII tokenised), or a
@@ -118,6 +122,15 @@ def handle_inbound(lead_id: str, body: str, subject: str = "Re: work-visa suppor
         _finish(case["id"], key, steps, "opt_out", actor)
         return {**result, "opt_out": True, "injection": bool(injection), "state": cases.OUTREACH_STOPPED}
 
+    # Already on hold (D56): record it, answer nothing, until the reviewer decides.
+    if outreach.on_hold(lead["email_norm"], lead["employer_id"]):
+        if injection:
+            cases.add_flag(case["id"], "injection_attempt", detail={"patterns": injection}, actor=actor)
+            audit.record(actor, "injection_ignored", case_id=case["id"], detail={"patterns": injection})
+        steps.append(_step("Outcome", "code", "case on hold for the reviewer: email recorded, no reply sent"))
+        _finish(case["id"], key, steps, "on_hold", actor)
+        return {**result, "on_hold": True, "injection": bool(injection), "state": cases.get(case["id"])["state"]}
+
     # 2. Injection screen before any LLM call.
     if injection:
         cases.add_flag(case["id"], "injection_attempt", detail={"patterns": injection}, actor=actor)
@@ -151,8 +164,8 @@ def handle_inbound(lead_id: str, body: str, subject: str = "Re: work-visa suppor
     else:
         llm_says = optouts.classify_with_llm(pii.redact(body).text, model)
         llm_note, llm_by = llm_says or "no usable answer: the code result stands", "AI"
-    steps.append(_step("LLM opt-out check (only after code found nothing; can only make it stricter)", llm_by, llm_note))
-    decision = optouts.combine(code_says, llm_says)
+    steps.append(_step("LLM opt-out check (only after code found nothing; can only hold, never stop)", llm_by, llm_note))
+    decision = optouts.combine_with_model(code_says, llm_says)
     if decision == optouts.OPT_OUT:
         _stop_outreach(lead, case, "reply asked to stop (LLM check)", actor)
         steps.append(_step("Outcome", "code", "opt-out recorded, all outreach stopped, no email sent (FAQ-09)"))
@@ -160,7 +173,8 @@ def handle_inbound(lead_id: str, body: str, subject: str = "Re: work-visa suppor
         return {**result, "opt_out": True, "state": cases.OUTREACH_STOPPED}
     _move_to_conversation(lead, case, actor)
     if decision == optouts.UNSURE:
-        _put_on_hold(cases.get(case["id"]), "reply may be an opt-out", actor)
+        _put_on_hold(cases.get(case["id"]), "the model read this reply as an opt-out; a person decides"
+                     if llm_says == optouts.OPT_OUT else "reply may be an opt-out", actor)
         steps.append(_step("Outcome", "code", "possible opt-out: case on hold for the reviewer, no email sent"))
         _finish(case["id"], key, steps, "on_hold", actor)
         return {**result, "on_hold": True, "state": cases.get(case["id"])["state"]}

@@ -151,7 +151,7 @@ sequenceDiagram
   alt instruction found
     S-->>C: ignored, flagged, tough-case item for a person, fixed safe reply
   end
-  C->>O: 3. model second opinion on opt-out (it can only make the result stricter)
+  C->>O: 3. model second opinion on opt-out (stricter only, and at most a hold: a person decides, D56)
   C->>K: 4. each question: policy rule, FAQ match, or hand over to a person
   C->>W: 5. reply = template + checked AI part (PII tokenised for the model)
   W->>S: output guard: no guarantee, no legal advice, no other client's data, AI disclosure present

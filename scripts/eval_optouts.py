@@ -33,7 +33,7 @@ def main() -> int:
         sem = optouts.classify_semantic(it["text"], store)
         offline = optouts.combine(code, sem)
         model = None if llm.offline else optouts.classify_with_llm(it["text"], llm)
-        rows.append((it, code, sem, offline, model, optouts.combine(offline, model)))
+        rows.append((it, code, sem, offline, model, optouts.combine_with_model(offline, model)))     # D56: the model can only hold
 
     def correct(expect: str, got: str | None) -> bool:
         return {"opt_out": got == optouts.OPT_OUT, "stop_or_hold": got in stops, "no": got == optouts.NOT_OPT_OUT}[expect]

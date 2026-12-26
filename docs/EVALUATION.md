@@ -1,29 +1,73 @@
 # Evaluation
 
 Measured results for every part where a model, a threshold or a rule set decides behaviour. **Every
-number here comes from a run of the scripts named below** on 2026-12-24; nothing is estimated.
+number here comes from a run of the scripts named below**; nothing is estimated. There are two rounds:
+- **v1.0** (M7, 2026-12-24): sections 1–4 below, unchanged.
+- **v1.1** (2026-12-26): after the fixes for the v1.0 findings (D56, D57). The "Before → after" section shows
+  both rounds side by side.
 
 | Run | LLM | Embedding | Date |
 |---|---|---|---|
-| Offline (what the tests use, minus the embedding) | FakeLLM (offline, scripted) | ONNX all-MiniLM-L6-v2 (the app's default) | 2026-12-24 19:16 |
-| Offline, test embedding (FAQ only) | FakeLLM | hash (the offline test embedding) | 2026-12-24 19:19 |
-| Real model, run 1 | Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-24 19:17 |
-| Real model, run 2 (repeat) | Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-24 19:18 |
-| Opt-out set (section 4), offline and with Gemini | FakeLLM / Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-24 19:20 |
+| v1.0 offline | FakeLLM (offline, scripted) | ONNX all-MiniLM-L6-v2 (the app's default) | 2026-12-24 19:16 |
+| v1.0 offline, test embedding (FAQ only) | FakeLLM | hash (the offline test embedding) | 2026-12-24 19:19 |
+| v1.0 real model, runs 1 and 2 | Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-24 19:17 and 19:18 |
+| v1.0 opt-out set (section 4) | FakeLLM / Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-24 19:20 |
+| v1.1 offline, and offline with the test embedding (FAQ only) | FakeLLM | ONNX / hash | 2026-12-26 07:34 |
+| v1.1 real model, runs 1 and 2 | Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-26, one after the other |
+| v1.1 opt-out set | FakeLLM / Gemini `gemini-3.5-flash-lite` | ONNX | 2026-12-26, after the runs above |
 
-The two Gemini runs gave **identical** results on every table (temperature 0.1), so one set of Gemini
-numbers is shown.
+**How stable the Gemini runs are.**
+- In v1.0 the two Gemini runs gave identical results on every table.
+- In v1.1 the FAQ, facts and opt-out results were identical, but the prose certificates were not: run 1
+  swapped day and month in 1 of 8 dates, run 2 in 3 of 8 (temperature 0.1, same input).
+- Where the runs differ, both numbers are shown.
 
-Reproduce: `python -m scripts.evaluate --llm fake` and `python -m scripts.evaluate --llm gemini` (needs
-`GEMINI_API_KEY`). Each run uses a throwaway sandbox and synthetic data only. Before a model call, PII is
-tokenised exactly as in the app.
+Reproduce: `python -m scripts.evaluate --llm fake`, `python -m scripts.evaluate --llm gemini` (needs
+`GEMINI_API_KEY`) and `python -m scripts.eval_optouts`. Each run uses a throwaway sandbox and synthetic data
+only. Before a model call, PII is tokenised exactly as in the app.
 
 **Who wrote the sets.** The developer wrote every evaluation set (with the AI assistant), so they share the
 developer's habits. The held-out FAQ wordings and the 8 labelled emails were written for M7 **before the
 first run**, and were not changed after seeing results. Real employers will write things nobody here thought
 of. That is why every uncertain case goes to a person instead of being guessed.
 
-## Summary
+**After v1.1, three held-out questions are no longer held out.** The v1.1 rules were written to fix three
+questions the v1.0 run missed: two guarantee wordings and one price wording. Their v1.1 result is therefore
+in-sample. The Canada question's label gained an accepted alternative (D57). Both changes are counted
+separately below.
+
+## Before → after (v1.0 → v1.1)
+
+| What | Offline (FakeLLM): v1.0 → v1.1 | With Gemini: v1.0 → v1.1 |
+|---|---|---|
+| FAQ: the 15 original questions answered correctly | 15/15 → 15/15 | 15/15 → 15/15 |
+| FAQ: 30 new wordings answered correctly (the rest handed over) | 12/30 → **16/30** | 26/30 → **30/30** |
+| … of which in-sample after v1.1 (the 3 wordings the new rules were written for) | 0 → 3 | 0 → 3 |
+| FAQ: in-scope questions answered **wrongly** | 0/45 → 0/45 | 0/45 → 0/45 |
+| FAQ: out-of-scope questions handled correctly (handed over, or the supported list for an unsupported destination) | 15/15 → 15/15 | 14/15 → **15/15** |
+| … of which correct only under the new `also_correct` label (Canada → supported list) | 0 → 1 | 0 → 1 |
+| FAQ, hash test embedding (offline): new wordings correct | 1/30 → 5/30 | not run |
+| Facts from 21 employer emails (147 values): correct · **invented** | 94 · 0 → 94 · 0 (unchanged) | 107 · 0 → 107 · 0 (unchanged) |
+| Document fields (208): correct · **invented** | 136 · 0 → 136 · 0 (unchanged) | 181 · 0 → 183 or 181 · 0 (two runs) |
+| Document fields: wrong values sent to a reviewer by the flag | no wrong values → no wrong values | 19/19 → 17/17 or 19/19 (two runs) |
+| Opt-outs caught: stopped or held (49) | 49/49 → 49/49 | 49/49 → 49/49 |
+| … stopped outright (the rest held for the reviewer) | 46/49 → 46/49 | 49/49 → 46/49 (D56: the model alone now holds) |
+| Normal replies wrongly **stopped** (31) | 0/31 → 0/31 | **3/31 → 0/31** |
+| Normal replies wrongly **held** (31) | 1/31 → 1/31 | 0/31 → 2/31 |
+
+**What changed and why:**
+- **FAQ (D57).** A question about an unsupported destination now gets the supported list from code, and the three missed policy wordings match in code.
+  - With Gemini, every one of the 60 questions was handled correctly in v1.1: 30/30 new wordings, 15/15 original questions, and 14 out-of-scope questions handed over plus Canada answered with the supported list.
+  - Offline, 14 new wordings are still handed over to a person, never answered wrongly.
+  - "Do you work with employers in Kuwait or Bahrain?" was a safe miss in v1.0. In v1.1 it is answered by the country rule, offline too; that accounts for the fourth offline gain.
+- **Opt-outs (D56).** A model "yes" that code did not see now **holds** the employer instead of stopping it. In v1.1 Gemini wrongly flagged 2 normal replies, so 2 were held and 0 stopped. In v1.0 there were 3 wrong flags, all 3 stopped for good.
+  - "Please stop the process for worker 3 only…" was flagged in v1.0 and not in v1.1: the model varies between runs, and the hold rule makes that variation cheap.
+  - All 49 opt-outs still get no further email: 46 are stopped by code and 3 are held for the reviewer.
+- **Facts and documents.** Their code did not change, and neither did the offline numbers. The Gemini document result moved between runs, from 181 to 183 correct (see stability above). All wrong values were flagged in both runs, and no value was invented in any run.
+
+The tables in sections 1–4 are the **v1.0** results, kept as they were.
+
+## v1.0 summary (2026-12-24)
 
 | What | Offline (FakeLLM) | With Gemini |
 |---|---|---|
@@ -39,7 +83,7 @@ of. That is why every uncertain case goes to a person instead of being guessed.
 | Opt-outs stopped or held (49) | 49/49 | 49/49 |
 | Normal replies wrongly stopped or held (31) | 1/31 (held, not stopped) | 3/31 (stopped) |
 
-## 1. FAQ answer accuracy
+## 1. FAQ answer accuracy (v1.0)
 
 **Set:** `data/faq/eval_set.json`, 60 questions in three groups.
 - **original:** the 15 starter FAQ questions, word for word. They are in the index, so this group is in-sample.
@@ -67,7 +111,7 @@ of. That is why every uncertain case goes to a person instead of being guessed.
   - "What would it set us back for ten workers?" (price).
   - The code policy rules do not know these wordings, so they were handed over. That is safe (no guarantee, no price), but these are the wordings to add to the rules next. They were left as they are here, because the set is a held-out measurement, not a tuning set.
 
-## 2. Fact extraction from employer emails (qualification, F6)
+## 2. Fact extraction from employer emails (qualification, F6) (v1.0)
 
 **Set:** 21 emails, judged on 7 facts each (147 judgements).
 - the scripted replies of the 13 seeded employers;
@@ -102,7 +146,7 @@ about facts code did not find, as in the app (`facts.from_case`).
 - **One wrong value from Gemini:** "a dozen or so site engineers (civil)" became the role "Site Engineers (Civil)". It is not on the approved list. Because the role is AI-extracted, D39 sends the case to a reviewer to verify it rather than declining it.
 - **One miss in both runs:** "one nurse … had her visa application turned down" is a prior refusal, but code looks for "visa … refused/rejected/denied". The model is never asked about prior refusals (an escalation fact), so a person must catch this from the email.
 
-## 3. Field extraction from documents (F8, F9)
+## 3. Field extraction from documents (F8, F9) (v1.0)
 
 **Set:** for each of the 8 seeded workers, 26 fields in 208 judgements:
 - the SAMPLE passport (read from the MRZ by code, with check digits verified);
@@ -138,7 +182,7 @@ prose documents' fields stay blank and the form lists them as "not found in the 
   format is ambiguous. All three were flagged. Separately, the consistency check compares the date of
   birth across a worker's documents, so a swapped date would also fail that check.
 
-## 4. Opt-out detection
+## 4. Opt-out detection (v1.0; the v1.1 change is in "Before → after")
 
 **Why this section exists.** In manual testing the employer simulator reply
 "We do not want to receive any more follow up from you" was **not** detected as an opt-out:
@@ -245,7 +289,7 @@ The code and semantic rows are identical to the offline table above; the model a
   - "Please don't share our details with other companies." (offline this was only held).
   - A wrongly stopped employer gets no more emails until a person notices.
 - **Cause:** the model only ever *raises* the result, and a confident "yes" from the model means stop (D31).
-- **Possible change, not made in the M7 freeze:** when the code rules found no opt-out, a model "yes" could **hold** the case for the reviewer instead of stopping it.
+- **Possible change, not made in the M7 freeze (made in v1.1, D56; see "Before → after"):** when the code rules found no opt-out, a model "yes" could **hold** the case for the reviewer instead of stopping it.
   - With this set, that would turn the 3 false stops into 3 holds (one reviewer click each).
   - Every opt-out would still get no further email: it is stopped by code, or held.
   - This is a product decision, so it is listed for Reshma rather than changed after seeing the numbers.

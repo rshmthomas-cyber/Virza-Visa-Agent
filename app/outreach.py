@@ -88,12 +88,20 @@ def queue_email(lead: dict[str, Any], email_type: str, seq: int, actor: str = "a
 HOLD_FLAG = "possible_opt_out"     # case flag: no automatic emails at all until a reviewer decides
 
 
+def on_hold(email_norm: str, employer_id: str | None = None) -> bool:
+    """D56: a hold pauses ALL outreach to the employer, not just one case: true when any case of a
+    lead with this address (or this employer) carries HOLD_FLAG."""
+    rows = db.q("SELECT c.flags FROM cases c JOIN leads l ON l.id = c.lead_id WHERE l.email_norm=? OR l.employer_id=?",
+                (email_norm, employer_id or "\x00"))
+    return any(HOLD_FLAG in db.loads(r["flags"], []) for r in rows)
+
+
 def _blocked_at_queue(lead: dict[str, Any], key: str, actor: str) -> bool:
     case = cases.for_lead(lead["id"])
     if optouts.is_opted_out(lead["email_norm"]):
         audit.record(actor, "email_blocked_opt_out", case_id=case["id"], detail={"key": key, "stage": "queue"})
         return True
-    if HOLD_FLAG in case["flags"]:
+    if on_hold(lead["email_norm"], lead["employer_id"]):
         audit.record(actor, "email_blocked_on_hold", case_id=case["id"], detail={"key": key, "stage": "queue"})
         return True
     return False
@@ -133,7 +141,7 @@ def deliver_pending(actor: str = "agent") -> dict[str, int]:
         reason, violations = None, []
         if optouts.is_opted_out(row["to_addr"]):
             reason = "opt_out"
-        elif HOLD_FLAG in case["flags"]:
+        elif on_hold(row["to_addr"], row["employer_id"]):
             reason = "on_hold"                       # possible opt-out: a reviewer must decide first
         elif row["email_type"] == "follow_up" and case["state"] not in FOLLOW_UP_STATES:
             reason = "lead_replied"                  # a reply arrived after this follow-up was queued
@@ -240,6 +248,8 @@ def run_follow_ups(now: datetime | None = None, actor: str = "agent") -> dict[st
     for case in db.q("SELECT * FROM cases WHERE state IN (?, ?)", FOLLOW_UP_STATES):
         if case["follow_ups_sent"] >= MAX_FOLLOW_UPS:
             continue
+        if HOLD_FLAG in db.loads(case["flags"], []):
+            continue                                 # D56: paused until the reviewer decides (queue would block it too)
         last = db.q1("SELECT MAX(sent_at) AS t FROM outbox WHERE lead_id=? AND status='sent'", (case["lead_id"],))
         if not last["t"] or now < _parse(last["t"]) + timedelta(days=FOLLOW_UP_AFTER_DAYS):
             continue

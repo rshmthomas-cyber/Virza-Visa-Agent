@@ -108,12 +108,17 @@ def test_unsure_reply_puts_the_case_on_hold_with_no_emails(contacted):
     assert len(_mails_to("hr@example.com")) == 1
 
 
-def test_llm_second_check_catches_an_opt_out_the_code_missed(contacted):
+def test_llm_second_check_catches_an_opt_out_the_code_missed_and_holds_it(contacted):
+    """D56: a confident model "yes" that code did not see HOLDS the case (no email at all) for a person;
+    the model alone never stops outreach for good."""
     text = "Thanks, but we have gone with another provider."
     assert optouts.classify_offline(text, providers.vector_store()) == optouts.NOT_OPT_OUT
     providers.set_provider("LLM_PROVIDER", OnlineStub(json_replies=[{"opt_out": True, "confidence": 0.92}]))
     result = conversation.handle_inbound("LEAD-LI-001", text)
-    assert result["opt_out"] is True and cases.get("CASE-LI-001")["state"] == "outreach_stopped"
+    assert result["on_hold"] is True and result["opt_out"] is False
+    assert cases.get("CASE-LI-001")["state"] != "outreach_stopped" and not optouts.is_opted_out("hr@example.com")
+    item = review.pending("CASE-LI-001")[0]
+    assert item["kind"] == "possible_opt_out" and "the model read this reply as an opt-out" in item["payload"]["why"]
     assert len(_mails_to("hr@example.com")) == 1
 
 
@@ -121,6 +126,13 @@ def test_hesitant_llm_answer_puts_the_case_on_hold(contacted):
     providers.set_provider("LLM_PROVIDER", OnlineStub(json_replies=[{"opt_out": True, "confidence": 0.5}]))
     result = conversation.handle_inbound("LEAD-LI-001", "We might look elsewhere for now.")
     assert result["on_hold"] is True and len(_mails_to("hr@example.com")) == 1
+
+
+def test_the_model_alone_can_hold_but_never_stop():
+    assert optouts.combine_with_model(optouts.NOT_OPT_OUT, optouts.OPT_OUT) == optouts.UNSURE
+    assert optouts.combine_with_model(optouts.NOT_OPT_OUT, optouts.UNSURE) == optouts.UNSURE
+    assert optouts.combine_with_model(optouts.OPT_OUT, optouts.NOT_OPT_OUT) == optouts.OPT_OUT    # code still stops
+    assert optouts.combine_with_model(optouts.NOT_OPT_OUT, None) == optouts.NOT_OPT_OUT
 
 
 def test_llm_cannot_overrule_a_code_opt_out():

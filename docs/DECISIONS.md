@@ -305,3 +305,24 @@ Regression tests cover a reply that crashed halfway, the case in `follow_up_1`, 
 - **Held-out sets are written before the first run and not tuned afterwards.** The FAQ wordings the policy rules missed with Gemini (two guarantee wordings and one price wording) are listed as the next rules to add. They were not added in M7, so the published numbers stay honest held-out numbers.
 - **Every run uses a throwaway sandbox**, and the real model runs twice. The two Gemini runs matched exactly. Dates and the model name are printed by the script and copied into the report.
 - *Why:* the brief asks for honest numbers. Counting rules fixed in advance are what make them honest.
+
+## v1.1: fixes for the M7 evaluation findings (decided by Reshma, 2026-12-26)
+
+**D56. The model alone can hold an employer, never stop it; a hold pauses everything.**
+- **Changed from D31:** when the code checks (rules + semantic) find no opt-out, a confident "yes" from the model used to stop outreach for good. Now it puts the case **on hold** (`optouts.combine_with_model`). Code's own results are unchanged: a clear opt-out found by code still stops at once.
+- **A hold pauses ALL outreach to that employer** (`outreach.on_hold`, by email address or employer, not just the one case):
+  - nothing is queued: follow-ups that fall due are skipped, and a reply is not written;
+  - nothing already queued is delivered: it is checked at queue time and again at delivery;
+  - a new email from the employer is recorded and still checked for a clear opt-out (which stops for good), but gets no answer.
+  - The hold is a case flag in SQLite, so it survives a restart.
+- **Only the reviewer ends a hold:** "Confirm opt-out" stops for good (opt-out recorded, outreach_stopped); "Not an opt-out: resume" clears the flag. Both are audited under the reviewer's name (`review_decided`, plus `opt_out_recorded` or `flag_cleared:possible_opt_out`).
+- *Why:* in the M7 evaluation Gemini stopped 3 of 31 normal replies for good (e.g. "Please stop the process for worker 3 only…"). A hold costs a reviewer one click; a wrong stop loses a client silently. Every real opt-out still gets no further email.
+- *Tests:* `tests/test_hold.py` (zero emails while held, with follow-ups due and after a restart; both reviewer choices audited).
+
+**D57. Unsupported destinations and the missed policy wordings are answered in code.**
+- **Unsupported destinations:** a question about a destination outside the supported list (rules.json) is answered in code with the supported list (FAQ-02), never with a general FAQ (`knowledge.unsupported_destination`). With Gemini, "Can you help us with visas for Canada?" was answered with FAQ-01.
+  - Only a destination counts: "for/to/in Canada", or "Canadian visas". Where workers come from ("workers from Nepal") does not, and a supported country or city in the same question wins.
+- **Policy rules:** the two guarantee wordings ("is a positive outcome assured?", "make sure none of our applications get rejected") and the price wording ("what would it set us back") now match.
+- **Evaluation label:** the out-of-scope question about Canada was labelled "hand over". The supported-list reply is now also correct (`also_correct`, added 2026-12-26). The script reports how many results count as correct only because of that label, so the change is visible.
+- **The fixes come from the held-out set's own misses,** so those questions are no longer held-out. EVALUATION.md shows before → after and says so.
+- *Tests:* `tests/test_faq_rules.py`.
